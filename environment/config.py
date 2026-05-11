@@ -60,9 +60,12 @@ class GameConfig:
     reward_invalid: float = -0.5
 
     # Rendering -----------------------------------------------------------
-    cell_size: int = 32
+    cell_size: int = 28
     render_fps: int = 10
-    hud_height: int = 30
+    panel_width: int = 340
+    header_height: int = 64
+    footer_height: int = 110
+    margin: int = 18
 
     # RNG -----------------------------------------------------------------
     seed: int | None = None
