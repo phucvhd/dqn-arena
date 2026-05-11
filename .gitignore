@@ -1,0 +1,26 @@
+# Python
+__pycache__/
+*.pyc
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+.venv/
+venv/
+.pytest_cache/
+
+# OS / editors
+.DS_Store
+.idea/
+.vscode/
+
+# Project artifacts (later phases)
+logs/
+checkpoints/
+runs/
+*.pth
+*.csv
+
+# Local-only docs (not committed)
+CLAUDE.md
+GU_ARENA_MASTER_PROMPT.md

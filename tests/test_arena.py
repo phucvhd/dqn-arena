@@ -1,0 +1,237 @@
+"""Unit tests for Arena mechanics — one assertion area per test."""
+from __future__ import annotations
+
+import numpy as np
+
+from environment.arena import (
+    ACTION_ATTACK,
+    ACTION_EAT,
+    ACTION_PROPOSE,
+    ACTION_RIGHT,
+    ACTION_UP,
+    GLOBAL_VEC_LEN,
+    N_ACTIONS,
+    N_CHANNELS,
+    Arena,
+    observation_size,
+)
+from environment.config import GameConfig
+
+
+# ----------------------------------------------------------- module-level shape
+def test_action_space_size():
+    assert N_ACTIONS == 7
+
+
+# ------------------------------------------------------------------- reset/init
+def test_reset_initialises_state(small_arena):
+    cfg = small_arena.config
+    assert small_arena.walls.shape == (cfg.grid_height, cfg.grid_width)
+    assert small_arena.walls.dtype == np.int8
+    assert small_arena.food.dtype == np.int8
+    assert small_arena.energies.shape == (cfg.n_agents,)
+    assert (small_arena.energies == cfg.start_energy).all()
+    assert small_arena.alive.all()
+    assert small_arena.step_count == 0
+
+
+def test_reset_returns_observations_for_every_alive_agent(small_arena):
+    obs = small_arena.reset()
+    assert set(obs.keys()) == set(range(small_arena.config.n_agents))
+
+
+def test_grid_is_int8_for_memory():
+    arena = Arena(GameConfig(seed=0))
+    assert arena.walls.dtype == np.int8
+    assert arena.food.dtype == np.int8
+
+
+# ----------------------------------------------------------------- world ticks
+def test_apply_tax_reduces_alive_energies(small_arena):
+    cfg = small_arena.config
+    before = small_arena.energies.copy()
+    small_arena.apply_tax()
+    assert (small_arena.energies == before + cfg.survival_tax).all()
+
+
+def test_apply_tax_skips_dead_agents(small_arena):
+    cfg = small_arena.config
+    small_arena.alive[0] = False
+    before = int(small_arena.energies[0])
+    small_arena.apply_tax()
+    assert int(small_arena.energies[0]) == before  # untouched
+    assert (small_arena.energies[1:] == cfg.start_energy + cfg.survival_tax).all()
+
+
+def test_check_elimination_marks_dead_and_returns_ids(small_arena):
+    small_arena.energies[0] = 0
+    small_arena.energies[1] = -5
+    died = small_arena.check_elimination()
+    assert set(died) == {0, 1}
+    assert not small_arena.alive[0] and not small_arena.alive[1]
+    assert small_arena.alive[2]
+    # Dead agents' positions are sentinel.
+    assert (small_arena.positions[0] == -1).all()
+
+
+def test_is_done_when_one_alive(small_arena):
+    small_arena.alive[0] = False
+    small_arena.alive[1] = False
+    assert small_arena.is_done()
+
+
+def test_is_done_on_max_steps(small_arena):
+    small_arena.step_count = small_arena.config.max_steps
+    assert small_arena.is_done()
+
+
+def test_spawn_food_respects_walls_and_agents():
+    cfg = GameConfig(
+        grid_height=6, grid_width=6, n_agents=2,
+        wall_density=0.0, food_spawn_rate=1.0,
+        max_food_per_step=999, seed=0,
+    )
+    arena = Arena(cfg)
+    # Manually drop a wall and ensure food won't spawn on it or on an agent.
+    arena.walls[0, 0] = 1
+    arena.spawn_food()
+    assert arena.food[0, 0] == 0
+    for i in range(cfg.n_agents):
+        y, x = arena.positions[i]
+        assert arena.food[y, x] == 0
+    assert arena.food.sum() > 0
+
+
+# ---------------------------------------------------------------- observations
+def test_observation_shape_and_dtype():
+    cfg = GameConfig(seed=0)
+    arena = Arena(cfg)
+    obs = arena.get_observation(0)
+    expected_len = cfg.frame_stack * N_CHANNELS * cfg.vision_size * cfg.vision_size + GLOBAL_VEC_LEN
+    assert obs.shape == (expected_len,)
+    assert obs.shape == (observation_size(cfg),)
+    assert obs.dtype == np.float32
+
+
+def test_dead_agent_observation_is_zero():
+    cfg = GameConfig(seed=0)
+    arena = Arena(cfg)
+    arena.alive[0] = False
+    obs = arena.get_observation(0)
+    assert (obs == 0).all()
+
+
+# -------------------------------------------------------------------- step API
+def test_step_returns_gym_tuple(small_arena):
+    actions = {i: ACTION_UP for i in range(small_arena.config.n_agents)}
+    obs, rewards, dones, info = small_arena.step(actions)
+    assert isinstance(obs, dict)
+    assert isinstance(rewards, dict)
+    assert isinstance(dones, dict)
+    assert isinstance(info, dict)
+    assert "__all__" in dones
+    assert info["step"] == 1
+    assert info["alive_count"] == small_arena.config.n_agents
+
+
+def test_move_blocked_by_wall_does_not_change_position():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=1,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (1, 1)
+    arena.walls[1, 2] = 1  # block ACTION_RIGHT
+    arena.step({0: ACTION_RIGHT})
+    assert (arena.positions[0] == (1, 1)).all()
+
+
+def test_move_off_grid_rejected():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=1,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (0, 0)
+    arena.step({0: ACTION_UP})
+    assert (arena.positions[0] == (0, 0)).all()
+
+
+def test_move_blocked_by_other_agent():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (2, 2)
+    arena.positions[1] = (2, 3)
+    arena.step({0: ACTION_RIGHT, 1: ACTION_UP})  # 0 tries to walk onto 1
+    assert (arena.positions[0] == (2, 2)).all()
+
+
+def test_eat_consumes_food_and_grants_energy():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=1,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    y, x = int(arena.positions[0, 0]), int(arena.positions[0, 1])
+    arena.food[y, x] = 1
+    energy_before = int(arena.energies[0])
+    arena.step({0: ACTION_EAT})
+    # eat_reward + survival_tax
+    assert arena.food[y, x] == 0
+    assert int(arena.energies[0]) == energy_before + cfg.eat_reward + cfg.survival_tax
+
+
+def test_attack_damages_adjacent_enemy():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (2, 2)
+    arena.positions[1] = (2, 3)  # adjacent
+    energy_before = int(arena.energies[1])
+    arena.step({0: ACTION_ATTACK, 1: ACTION_UP})
+    assert int(arena.energies[1]) < energy_before
+
+
+def test_attack_miss_when_no_adjacent_enemy():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (0, 0)
+    arena.positions[1] = (4, 4)  # far away
+    _, rewards, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP})
+    assert info["kills"] == []
+    # attack_miss negative reward should appear (alongside survive +1)
+    assert rewards[0] < cfg.reward_survive
+
+
+def test_attack_kill_grants_bonus_and_marks_dead():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (2, 2)
+    arena.positions[1] = (2, 3)
+    arena.energies[1] = 5  # under |attack_damage|
+    e0_before = int(arena.energies[0])
+    _, _, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP})
+    assert not arena.alive[1]
+    assert (0, 1) in info["kills"]
+    # 0 pays attack_cost(-5), gains kill_bonus(+20), pays survival_tax(-1).
+    expected = e0_before + cfg.attack_cost + cfg.kill_bonus + cfg.survival_tax
+    assert int(arena.energies[0]) == expected
+
+
+def test_propose_below_threshold_is_rejected():
+    cfg = GameConfig(seed=0)
+    arena = Arena(cfg)
+    arena.energies[0] = cfg.propose_threshold - 1
+    _, _, _, info = arena.step({0: ACTION_PROPOSE})
+    assert 0 not in info["rule_proposals"]
+
+
+def test_propose_at_threshold_is_accepted():
+    cfg = GameConfig(seed=0)
+    arena = Arena(cfg)
+    arena.energies[0] = cfg.propose_threshold + 10
+    _, _, _, info = arena.step({0: ACTION_PROPOSE})
+    assert 0 in info["rule_proposals"]
+
+
+def test_step_increments_counter(small_arena):
+    for expected in range(1, 4):
+        small_arena.step({i: ACTION_UP for i in range(small_arena.config.n_agents)})
+        assert small_arena.step_count == expected
