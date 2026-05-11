@@ -7,9 +7,20 @@ arrays indexed by ``agent_id``.
 
 The :meth:`Arena.step` method returns a 4-tuple ``(observations, rewards,
 dones, info)`` — the Gym-like contract that the DQN trainer (Phase 3) expects.
-Action priority inside one step is ``Attack -> Eat -> Move -> Propose``;
-Phase 2 layers richer conflict resolution on top, and Phase 4 wires the
-Propose action to the Arbiter.
+Action priority inside one step is ``Attack -> Eat -> Move -> Propose``.
+Mechanics emit a :class:`StepEvents` object that :func:`training.reward.compute_rewards`
+converts into the per-agent reward dict; Phase 4 wires the Propose action to
+the Arbiter.
+
+Phase 2 conflict resolution:
+* After the attack phase, eliminate agents whose energy dropped to/below the
+  floor — dead agents skip Eat/Move/Propose so they cannot "act from the
+  grave" for the remainder of the tick.
+* Move phase resolves intents simultaneously: each mover's destination is
+  checked against (a) walls / out-of-bounds, (b) stationary occupiers, (c)
+  other movers' destinations (higher-energy wins, ties broken by lower id),
+  and (d) direct swap pairs (both blocked). Following a leaving neighbour is
+  allowed.
 """
 from __future__ import annotations
 
@@ -18,6 +29,8 @@ from typing import Any
 import numpy as np
 
 from environment.config import GameConfig
+from environment.events import StepEvents
+from training.reward import compute_rewards
 
 
 # Action ids ----------------------------------------------------------------
@@ -150,7 +163,7 @@ class Arena:
         return died
 
     def is_done(self) -> bool:
-        """Episode terminates when at most one agent survives or max_steps hit."""
+        """Round terminates when at most one agent survives or max_steps hit."""
         return int(self.alive.sum()) <= 1 or self.step_count >= self.config.max_steps
 
     # ----------------------------------------------------------- observation
@@ -201,7 +214,7 @@ class Arena:
             history.pop(0)
         padded = list(history)
         while len(padded) < cfg.frame_stack:
-            # Replay the oldest frame to fill the stack at episode start.
+            # Replay the oldest frame to fill the stack at round start.
             padded.insert(0, padded[0])
         spatial = np.stack(padded, axis=0)  # (frame_stack, 3, V, V)
 
@@ -226,117 +239,175 @@ class Arena:
     def step(
         self, actions: dict[int, int]
     ) -> tuple[dict[int, np.ndarray], dict[int, float], dict[int, bool], dict[str, Any]]:
-        """Advance the simulation by one tick.
-
-        Resolution order: Attack -> Eat -> Move -> Propose, then survival tax,
-        food spawn, survival reward, and elimination. The order matters: by
-        running attacks first an agent that gets killed cannot also eat or
-        move on the same tick. Phase 2 will refine conflict resolution
-        (simultaneous moves onto the same cell, etc.); Phase 1 keeps it simple
-        by processing in ``agent_id`` order and rejecting blocked moves.
-        """
+        """Advance the simulation by one tick. See module docstring for ordering."""
         cfg = self.config
-        rewards: dict[int, float] = {
-            i: 0.0 for i in range(cfg.n_agents) if self.alive[i]
-        }
-        info: dict[str, Any] = {
-            "kills": [],
-            "deaths": [],
-            "rule_proposals": [],
-        }
+        events = StepEvents()
 
-        # ---- 1) Attacks --------------------------------------------------
+        self._resolve_attacks(actions, events)
+        # Eliminate mid-step so the dead cannot eat / move / propose.
+        events.died.extend(self.check_elimination())
+
+        self._resolve_eats(actions, events)
+        self._resolve_moves(actions, events)
+        self._resolve_proposals(actions, events)
+
+        # Survival tax + food spawn happen after all actions resolve.
+        self.apply_tax()
+        self.spawn_food()
+
+        # Tax can push energy below the floor — eliminate again before tallying
+        # the survivor list.
+        events.died.extend(self.check_elimination())
+        events.survived = [i for i in range(cfg.n_agents) if self.alive[i]]
+
+        self.step_count += 1
+
+        rewards = compute_rewards(events, cfg)
+        observations = self._all_observations()
+        dones: dict[int, bool] = {i: bool(not self.alive[i]) for i in range(cfg.n_agents)}
+        dones["__all__"] = self.is_done()
+        info: dict[str, Any] = {
+            "events": events,
+            "step": self.step_count,
+            "alive_count": int(self.alive.sum()),
+            "kills": list(events.kills),
+            "deaths": list(events.died),
+            "rule_proposals": list(events.rule_proposed),
+        }
+        return observations, rewards, dones, info
+
+    # --------------------------------------------------------- resolvers
+    def _resolve_attacks(self, actions: dict[int, int], events: StepEvents) -> None:
+        """Apply attack actions: 8-neighbour damage, kill bonus, miss penalty."""
+        cfg = self.config
         for agent_id, action in actions.items():
             if not self.alive[agent_id] or action != ACTION_ATTACK:
                 continue
             self.energies[agent_id] += cfg.attack_cost
-            ay, ax = int(self.positions[agent_id, 0]), int(self.positions[agent_id, 1])
+            ay = int(self.positions[agent_id, 0])
+            ax = int(self.positions[agent_id, 1])
             hit_any = False
             for j in range(cfg.n_agents):
                 if j == agent_id or not self.alive[j]:
                     continue
-                jy, jx = int(self.positions[j, 0]), int(self.positions[j, 1])
-                # 8-neighbourhood: Chebyshev distance of 1.
+                jy = int(self.positions[j, 0])
+                jx = int(self.positions[j, 1])
                 if max(abs(jy - ay), abs(jx - ax)) == 1:
                     self.energies[j] += cfg.attack_damage
                     hit_any = True
                     if self.energies[j] <= cfg.energy_floor:
-                        self.energies[agent_id] += cfg.kill_bonus
-                        rewards[agent_id] = rewards.get(agent_id, 0.0) + cfg.reward_kill
-                        info["kills"].append((agent_id, j))
+                        # Kill bonus is paid even if a simultaneous attacker
+                        # also damaged the same victim — first hitter banks it.
+                        if not any(victim == j for _, victim in events.kills):
+                            self.energies[agent_id] += cfg.kill_bonus
+                            events.kills.append((agent_id, j))
             if not hit_any:
-                rewards[agent_id] = rewards.get(agent_id, 0.0) + cfg.reward_attack_miss
+                events.attack_missed.append(agent_id)
 
-        # ---- 2) Eats -----------------------------------------------------
+    def _resolve_eats(self, actions: dict[int, int], events: StepEvents) -> None:
+        """Eat food on the current cell, or mark the action invalid."""
+        cfg = self.config
         for agent_id, action in actions.items():
             if not self.alive[agent_id] or action != ACTION_EAT:
                 continue
-            ay, ax = int(self.positions[agent_id, 0]), int(self.positions[agent_id, 1])
+            ay = int(self.positions[agent_id, 0])
+            ax = int(self.positions[agent_id, 1])
             if self.food[ay, ax] == 1:
                 self.food[ay, ax] = 0
                 self.energies[agent_id] += cfg.eat_reward
-                rewards[agent_id] = rewards.get(agent_id, 0.0) + cfg.reward_eat
+                events.ate.append(agent_id)
             else:
-                rewards[agent_id] = rewards.get(agent_id, 0.0) + cfg.reward_invalid
+                events.invalid_action.append(agent_id)
 
-        # ---- 3) Moves ----------------------------------------------------
+    def _resolve_moves(self, actions: dict[int, int], events: StepEvents) -> None:
+        """Resolve simultaneous moves with energy-priority conflict handling.
+
+        Pipeline:
+          1. Parse intents (skip dead / non-movers). Reject out-of-bounds and
+             wall destinations as invalid_action.
+          2. Reject intents whose destination is occupied by a stationary
+             agent (one that is alive but not in the mover set).
+          3. Group remaining intents by destination; the highest-energy
+             contender wins, ties broken by lower id, others rejected.
+          4. Detect swap pairs (A wants B's cell AND B wants A's cell). Block
+             both.
+          5. Apply the surviving intents and charge move_cost.
+        """
+        cfg = self.config
+
+        intents: dict[int, tuple[int, int]] = {}
         for agent_id, action in actions.items():
             if not self.alive[agent_id] or action not in _MOVE_DELTAS:
                 continue
-            ay, ax = int(self.positions[agent_id, 0]), int(self.positions[agent_id, 1])
+            ay = int(self.positions[agent_id, 0])
+            ax = int(self.positions[agent_id, 1])
             dy, dx = _MOVE_DELTAS[action]
             ny, nx = ay + dy, ax + dx
             if not (0 <= ny < cfg.grid_height and 0 <= nx < cfg.grid_width):
-                rewards[agent_id] = rewards.get(agent_id, 0.0) + cfg.reward_invalid
+                events.invalid_action.append(agent_id)
                 continue
             if self.walls[ny, nx] == 1:
-                rewards[agent_id] = rewards.get(agent_id, 0.0) + cfg.reward_invalid
+                events.invalid_action.append(agent_id)
                 continue
-            blocked = False
-            for j in range(cfg.n_agents):
-                if j == agent_id or not self.alive[j]:
+            intents[agent_id] = (ny, nx)
+
+        movers = set(intents.keys())
+        stationary_cells = {
+            (int(self.positions[j, 0]), int(self.positions[j, 1])): j
+            for j in range(cfg.n_agents)
+            if self.alive[j] and j not in movers
+        }
+        for agent_id in list(intents.keys()):
+            if intents[agent_id] in stationary_cells:
+                events.invalid_action.append(agent_id)
+                del intents[agent_id]
+
+        by_dest: dict[tuple[int, int], list[int]] = {}
+        for agent_id, dest in intents.items():
+            by_dest.setdefault(dest, []).append(agent_id)
+        for dest, contestants in by_dest.items():
+            if len(contestants) <= 1:
+                continue
+            contestants.sort(key=lambda i: (-int(self.energies[i]), i))
+            for loser in contestants[1:]:
+                events.invalid_action.append(loser)
+                del intents[loser]
+
+        swap_blocked: set[int] = set()
+        intent_ids = list(intents.keys())
+        for i, a in enumerate(intent_ids):
+            if a in swap_blocked:
+                continue
+            a_pos = (int(self.positions[a, 0]), int(self.positions[a, 1]))
+            for b in intent_ids[i + 1:]:
+                if b in swap_blocked:
                     continue
-                if self.positions[j, 0] == ny and self.positions[j, 1] == nx:
-                    blocked = True
+                b_pos = (int(self.positions[b, 0]), int(self.positions[b, 1]))
+                if intents[a] == b_pos and intents[b] == a_pos:
+                    swap_blocked.add(a)
+                    swap_blocked.add(b)
                     break
-            if blocked:
-                rewards[agent_id] = rewards.get(agent_id, 0.0) + cfg.reward_invalid
-                continue
+        for agent_id in swap_blocked:
+            events.invalid_action.append(agent_id)
+            del intents[agent_id]
+
+        for agent_id, (ny, nx) in intents.items():
             self.positions[agent_id] = (ny, nx)
             self.energies[agent_id] += cfg.move_cost
 
-        # ---- 4) Propose Rule --------------------------------------------
-        # Phase 4 routes the proposal through environment.arbiter; for now we
-        # just log intent and charge the cost when the threshold is met.
+    def _resolve_proposals(self, actions: dict[int, int], events: StepEvents) -> None:
+        """Charge propose_cost if the agent meets the energy threshold.
+
+        Phase 4 will route the proposal through :mod:`environment.arbiter`.
+        Until then we only log intent; ``rule_proposed`` does **not** trigger
+        a reward (parity with Phase 1).
+        """
+        cfg = self.config
         for agent_id, action in actions.items():
             if not self.alive[agent_id] or action != ACTION_PROPOSE:
                 continue
             if self.energies[agent_id] >= cfg.propose_threshold:
                 self.energies[agent_id] += cfg.propose_cost
-                info["rule_proposals"].append(agent_id)
+                events.rule_proposed.append(agent_id)
             else:
-                rewards[agent_id] = rewards.get(agent_id, 0.0) + cfg.reward_invalid
-
-        # ---- 5) Survival tax + food spawn -------------------------------
-        self.apply_tax()
-        self.spawn_food()
-
-        # ---- 6) Survive reward + eliminate ------------------------------
-        for i in list(rewards.keys()):
-            if self.alive[i]:
-                rewards[i] += cfg.reward_survive
-
-        died = self.check_elimination()
-        for i in died:
-            rewards[i] = rewards.get(i, 0.0) + cfg.reward_die
-            info["deaths"].append(i)
-
-        self.step_count += 1
-
-        observations = self._all_observations()
-        dones: dict[int, bool] = {i: bool(not self.alive[i]) for i in range(cfg.n_agents)}
-        dones["__all__"] = self.is_done()
-        info["step"] = self.step_count
-        info["alive_count"] = int(self.alive.sum())
-
-        return observations, rewards, dones, info
+                events.invalid_action.append(agent_id)

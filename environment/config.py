@@ -43,7 +43,7 @@ class GameConfig:
     vision_size: int = 5                  # local view is vision_size x vision_size
     frame_stack: int = 4                  # temporal stack feeding the DQN
 
-    # Episode -------------------------------------------------------------
+    # Round ---------------------------------------------------------------
     max_steps: int = 1000
 
     # Rule proposal (used in Phase 4) -------------------------------------

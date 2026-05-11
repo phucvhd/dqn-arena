@@ -5,7 +5,9 @@ import numpy as np
 
 from environment.arena import (
     ACTION_ATTACK,
+    ACTION_DOWN,
     ACTION_EAT,
+    ACTION_LEFT,
     ACTION_PROPOSE,
     ACTION_RIGHT,
     ACTION_UP,
@@ -153,14 +155,74 @@ def test_move_off_grid_rejected():
     assert (arena.positions[0] == (0, 0)).all()
 
 
-def test_move_blocked_by_other_agent():
+def test_move_blocked_by_stationary_agent():
+    """Phase 2: a non-mover blocks the cell. (A mover leaving the cell does not — see following test.)"""
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
                      wall_density=0.0, food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (2, 2)
     arena.positions[1] = (2, 3)
-    arena.step({0: ACTION_RIGHT, 1: ACTION_UP})  # 0 tries to walk onto 1
+    arena.step({0: ACTION_RIGHT, 1: ACTION_EAT})  # 1 stays put; 0 cannot enter
     assert (arena.positions[0] == (2, 2)).all()
+    assert (arena.positions[1] == (2, 3)).all()
+
+
+def test_move_following_a_leaving_neighbour_is_allowed():
+    """Phase 2: when the occupier is itself moving away, the follower may take the freed cell."""
+    cfg = GameConfig(grid_height=3, grid_width=4, n_agents=2,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (1, 0)
+    arena.positions[1] = (1, 1)
+    arena.step({0: ACTION_RIGHT, 1: ACTION_RIGHT})
+    assert (arena.positions[0] == (1, 1)).all()
+    assert (arena.positions[1] == (1, 2)).all()
+
+
+def test_move_conflict_higher_energy_wins():
+    """Phase 2: when two agents target the same cell, the one with more energy wins."""
+    cfg = GameConfig(grid_height=3, grid_width=3, n_agents=2,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (0, 1)  # wants (1, 1) via DOWN
+    arena.positions[1] = (2, 1)  # wants (1, 1) via UP
+    arena.energies[0] = 50
+    arena.energies[1] = 100  # higher
+    arena.step({0: ACTION_DOWN, 1: ACTION_UP})
+    assert (arena.positions[1] == (1, 1)).all()
+    assert (arena.positions[0] == (0, 1)).all()
+
+
+def test_move_swap_pair_blocked():
+    """Phase 2: A wants B's cell AND B wants A's cell -> both rejected."""
+    cfg = GameConfig(grid_height=1, grid_width=4, n_agents=2,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (0, 0)
+    arena.positions[1] = (0, 1)
+    arena.step({0: ACTION_RIGHT, 1: ACTION_LEFT})
+    assert (arena.positions[0] == (0, 0)).all()
+    assert (arena.positions[1] == (0, 1)).all()
+
+
+def test_attack_kills_two_enemies_in_one_swing():
+    """Phase 2: a single attack hits every adjacent enemy; both kill bonuses are credited."""
+    cfg = GameConfig(grid_height=3, grid_width=3, n_agents=3,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (1, 1)
+    arena.positions[1] = (0, 0)  # diagonal -> within 8-neighbourhood
+    arena.positions[2] = (2, 2)  # diagonal -> within 8-neighbourhood
+    arena.energies[0] = 100
+    arena.energies[1] = 5
+    arena.energies[2] = 5
+    e0_before = int(arena.energies[0])
+    _, _, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP, 2: ACTION_UP})
+    assert not arena.alive[1] and not arena.alive[2]
+    killers = [killer for killer, _ in info["kills"]]
+    assert killers.count(0) == 2
+    # attack_cost (-5) + 2 * kill_bonus (40) + survival_tax (-1) = +34
+    assert int(arena.energies[0]) == e0_before + cfg.attack_cost + 2 * cfg.kill_bonus + cfg.survival_tax
 
 
 def test_eat_consumes_food_and_grants_energy():

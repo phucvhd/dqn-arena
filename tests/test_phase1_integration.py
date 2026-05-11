@@ -1,7 +1,7 @@
-"""Phase 1 integration test — full random-agent episode.
+"""Phase 1 integration test — full random-agent round.
 
 Each test asserts one of the master-prompt Phase 1 validation criteria
-(``GU_ARENA_MASTER_PROMPT.md`` §5 Phase 1). The episode is run once inside
+(``GU_ARENA_MASTER_PROMPT.md`` §5 Phase 1). The round is run once inside
 the module-scoped fixture; each test then checks a separate signal recorded
 during the run so failures point at exactly which criterion regressed.
 """
@@ -15,7 +15,7 @@ from environment.config import GameConfig
 
 
 @pytest.fixture(scope="module")
-def episode():
+def round_():
     cfg = GameConfig(seed=123, max_steps=2000)
     arena = Arena(cfg)
     agents = [RandomAgent(agent_id=i, seed=cfg.seed + i) for i in range(cfg.n_agents)]
@@ -61,26 +61,26 @@ def episode():
     }
 
 
-def test_food_spawns_during_episode(episode):
-    assert episode["food_observed"], "no food appeared during the episode"
+def test_food_spawns_during_round(round_):
+    assert round_["food_observed"], "no food appeared during the round"
 
 
-def test_energy_decreases_over_time(episode):
-    assert episode["energy_decreased"], "no alive agent's energy ever dropped between ticks"
+def test_energy_decreases_over_time(round_):
+    assert round_["energy_decreased"], "no alive agent's energy ever dropped between ticks"
 
 
-def test_at_least_one_agent_dies(episode):
-    assert episode["agent_died"], "every agent survived — energy floor is not eliminating"
+def test_at_least_one_agent_dies(round_):
+    assert round_["agent_died"], "every agent survived — energy floor is not eliminating"
 
 
-def test_episode_terminates(episode):
-    arena = episode["arena"]
-    cfg = episode["cfg"]
+def test_round_terminates(round_):
+    arena = round_["arena"]
+    cfg = round_["cfg"]
     survivors = int(arena.alive.sum())
     assert survivors <= 1 or arena.step_count >= cfg.max_steps, (
-        f"episode ended with {survivors} survivors at step {arena.step_count}"
+        f"round ended with {survivors} survivors at step {arena.step_count}"
     )
 
 
-def test_step_returns_rewards(episode):
-    assert episode["rewards_returned"], "Arena.step never returned a non-empty rewards dict"
+def test_step_returns_rewards(round_):
+    assert round_["rewards_returned"], "Arena.step never returned a non-empty rewards dict"
