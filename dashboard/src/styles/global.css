@@ -1,0 +1,119 @@
+/*
+ * Global reset + page-level atmosphere.
+ *
+ * The body holds the ambient "operations console" texture: a radial
+ * pink halo, a fine scanline overlay, and a 1px grid sketch that fades
+ * in around the page edges. Together they make the dashboard feel like
+ * a CRT monitor in a war room rather than a generic web page.
+ */
+
+*, *::before, *::after {
+  box-sizing: border-box;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+}
+
+body {
+  background:
+    /* halo */
+    radial-gradient(1200px 800px at 20% -10%, rgba(255, 61, 90, 0.12), transparent 55%),
+    radial-gradient(900px 600px at 110% 110%, rgba(127, 235, 109, 0.045), transparent 60%),
+    var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 1.5;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+  letter-spacing: 0.005em;
+  overflow-x: hidden;
+}
+
+/* Scanline overlay — keep it ALL the way subtle. */
+body::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background-image: repeating-linear-gradient(
+    to bottom,
+    rgba(255, 255, 255, 0.012) 0,
+    rgba(255, 255, 255, 0.012) 1px,
+    transparent 1px,
+    transparent 3px
+  );
+  z-index: 1;
+  mix-blend-mode: screen;
+}
+
+/* Faint vignette around the viewport. */
+body::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(120% 90% at 50% 50%, transparent 60%, rgba(0, 0, 0, 0.45) 100%);
+  z-index: 1;
+}
+
+#root {
+  position: relative;
+  z-index: 2;
+}
+
+::selection {
+  background: var(--border);
+  color: var(--panel-deep);
+}
+
+/* Custom scrollbar — only on webkit but graceful elsewhere. */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: var(--bg-deep);
+}
+*::-webkit-scrollbar-thumb {
+  background: var(--panel-elev);
+  border-radius: 999px;
+  border: 2px solid var(--bg-deep);
+}
+*::-webkit-scrollbar-thumb:hover {
+  background: var(--border-dim);
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+input, button {
+  font-family: inherit;
+}
+
+/* Recharts override: tone down default surrogate text. */
+.recharts-text {
+  font-family: var(--font-mono);
+  fill: var(--text-dim);
+}
+
+.recharts-cartesian-axis-tick text {
+  font-size: 10px !important;
+  letter-spacing: 0.08em;
+}
+
+/* Reveal animation used by the dashboard sections on data load. */
+@keyframes reveal-up {
+  0%   { opacity: 0; transform: translateY(12px); }
+  100% { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes pulse-glow {
+  0%, 100% { box-shadow: 0 0 0 0 var(--border-glow); }
+  50%      { box-shadow: 0 0 0 8px rgba(255, 61, 90, 0); }
+}

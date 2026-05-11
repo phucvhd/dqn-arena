@@ -1,0 +1,634 @@
+/**
+ * GridReplay — scrub through the round and watch agents move on a
+ * faux-Arena SVG grid. Includes a slider, direct-jump number input, a
+ * play/pause toggle, and a 4-step speed selector. A short fading trail
+ * (last few steps) follows each agent so motion reads at a glance.
+ *
+ * When a `.world.json` sidecar is loaded the grid additionally paints
+ * walls (static) and food cells per step, and the side panel surfaces
+ * rule-proposal events with their payload when available.
+ */
+import { useEffect, useMemo, useRef, useState } from 'react';
+
+import { Card } from './Card';
+import { agentColor } from '../lib/agentColors';
+import { ACTION_GLYPHS, actionLabel } from '../lib/actionLabels';
+import type { AttackEvent, ParsedLog, RawRow, RuleEvent } from '../types';
+import styles from './GridReplay.module.css';
+
+export interface GridReplayProps {
+  log: ParsedLog;
+}
+
+const SPEEDS = [0.5, 1, 2, 5] as const;
+const BASE_TICKS_PER_SEC = 10;
+const TRAIL_LENGTH = 4;
+const VIEWPORT_PX = 480;
+
+type Speed = (typeof SPEEDS)[number];
+
+function clamp(value: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, value));
+}
+
+function formatProposal(proposal: Record<string, number> | null): string {
+  if (!proposal) return '—';
+  const entries = Object.entries(proposal);
+  if (entries.length === 0) return '—';
+  return entries.map(([k, v]) => `${k} → ${v}`).join(' · ');
+}
+
+export function GridReplay({ log }: GridReplayProps) {
+  const [step, setStep] = useState(1);
+  const [playing, setPlaying] = useState(false);
+  const [speed, setSpeed] = useState<Speed>(1);
+  const rafRef = useRef<number | null>(null);
+  const accumRef = useRef<number>(0);
+  const lastTickRef = useRef<number>(0);
+
+  useEffect(() => {
+    setStep(1);
+    setPlaying(false);
+  }, [log]);
+
+  useEffect(() => {
+    if (!playing) return undefined;
+    const intervalMs = 1000 / (BASE_TICKS_PER_SEC * speed);
+
+    const tick = (now: number) => {
+      if (lastTickRef.current === 0) lastTickRef.current = now;
+      accumRef.current += now - lastTickRef.current;
+      lastTickRef.current = now;
+      let nextStep = step;
+      while (accumRef.current >= intervalMs) {
+        accumRef.current -= intervalMs;
+        nextStep += 1;
+        if (nextStep > log.maxStep) {
+          nextStep = log.maxStep;
+          break;
+        }
+      }
+      if (nextStep !== step) setStep(nextStep);
+      if (nextStep >= log.maxStep) {
+        setPlaying(false);
+        return;
+      }
+      rafRef.current = requestAnimationFrame(tick);
+    };
+
+    lastTickRef.current = 0;
+    accumRef.current = 0;
+    rafRef.current = requestAnimationFrame(tick);
+    return () => {
+      if (rafRef.current != null) cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    };
+  }, [playing, speed, step, log.maxStep]);
+
+  const currentRows = log.byStep.get(step) ?? [];
+  const aliveCount = currentRows.filter((r) => r.alive).length;
+
+  const cellSize = useMemo(() => {
+    const longer = Math.max(log.gridWidth, log.gridHeight);
+    return Math.max(8, Math.floor(VIEWPORT_PX / longer));
+  }, [log.gridWidth, log.gridHeight]);
+
+  const gridPxWidth = cellSize * log.gridWidth;
+  const gridPxHeight = cellSize * log.gridHeight;
+
+  const walls = log.world?.walls ?? [];
+  const foodCells: [number, number][] = useMemo(() => {
+    if (!log.world) return [];
+    return log.world.food_by_step[String(step)] ?? [];
+  }, [log.world, step]);
+
+  const ruleEventsAtStep: RuleEvent[] = useMemo(() => {
+    if (!log.ruleEventsByStep) return [];
+    return log.ruleEventsByStep.get(step) ?? [];
+  }, [log.ruleEventsByStep, step]);
+
+  const ruleEventStepList = useMemo(() => {
+    if (!log.ruleEventsByStep) return [] as number[];
+    return [...log.ruleEventsByStep.keys()].sort((a, b) => a - b);
+  }, [log.ruleEventsByStep]);
+
+  const proposerAgentIds = useMemo(
+    () => new Set(ruleEventsAtStep.map((ev) => ev.agent_id)),
+    [ruleEventsAtStep],
+  );
+
+  const attackEventsAtStep: AttackEvent[] = useMemo(() => {
+    if (!log.attackEventsByStep) return [];
+    return log.attackEventsByStep.get(step) ?? [];
+  }, [log.attackEventsByStep, step]);
+
+  const attackByAttacker = useMemo(() => {
+    const map = new Map<number, AttackEvent>();
+    for (const ev of attackEventsAtStep) map.set(ev.attacker, ev);
+    return map;
+  }, [attackEventsAtStep]);
+
+  const trailByAgent = useMemo(() => {
+    const result = new Map<number, RawRow[]>();
+    for (const agentId of log.agentIds) {
+      const rows = log.byAgent.get(agentId) ?? [];
+      const trail: RawRow[] = [];
+      for (let i = rows.length - 1; i >= 0; i -= 1) {
+        const row = rows[i]!;
+        if (row.step > step) continue;
+        if (row.step < step - TRAIL_LENGTH) break;
+        if (row.alive && row.y >= 0) trail.push(row);
+        if (trail.length >= TRAIL_LENGTH + 1) break;
+      }
+      result.set(agentId, trail.reverse());
+    }
+    return result;
+  }, [log, step]);
+
+  return (
+    <Card
+      label="ROUND REPLAY"
+      index="08"
+      right={
+        <span className={styles.headerRight}>
+          {attackEventsAtStep.length > 0 && (
+            <span className={styles.headerAttackBadge}>
+              ATK × {attackEventsAtStep.length}
+            </span>
+          )}
+          {ruleEventsAtStep.length > 0 && (
+            <span className={styles.headerRuleBadge}>
+              RULE × {ruleEventsAtStep.length}
+            </span>
+          )}
+          STEP <strong className={styles.headerStep}>{step}</strong> / {log.maxStep}
+        </span>
+      }
+    >
+      <div className={styles.layout}>
+        <div className={styles.viewport}>
+          <svg
+            className={styles.grid}
+            viewBox={`0 0 ${gridPxWidth} ${gridPxHeight}`}
+            width={gridPxWidth}
+            height={gridPxHeight}
+            preserveAspectRatio="xMidYMid meet"
+            role="img"
+            aria-label={`Agents at step ${step}`}
+          >
+            <rect
+              x={0}
+              y={0}
+              width={gridPxWidth}
+              height={gridPxHeight}
+              fill="var(--panel-deep)"
+            />
+
+            {Array.from({ length: log.gridWidth + 1 }).map((_, col) => (
+              <line
+                key={`v-${col}`}
+                x1={col * cellSize}
+                y1={0}
+                x2={col * cellSize}
+                y2={gridPxHeight}
+                stroke="var(--grid-line)"
+                strokeWidth={1}
+              />
+            ))}
+            {Array.from({ length: log.gridHeight + 1 }).map((_, row) => (
+              <line
+                key={`h-${row}`}
+                x1={0}
+                y1={row * cellSize}
+                x2={gridPxWidth}
+                y2={row * cellSize}
+                stroke="var(--grid-line)"
+                strokeWidth={1}
+              />
+            ))}
+
+            {/* Walls (static, only if world JSON present). */}
+            {walls.map(([y, x], idx) => (
+              <rect
+                key={`wall-${idx}-${y}-${x}`}
+                x={x * cellSize + 2}
+                y={y * cellSize + 2}
+                width={cellSize - 4}
+                height={cellSize - 4}
+                fill="var(--wall)"
+                rx={3}
+                ry={3}
+              />
+            ))}
+
+            {/* Food cells for this step (mint dots). */}
+            {foodCells.map(([y, x], idx) => (
+              <circle
+                key={`food-${idx}-${y}-${x}`}
+                cx={x * cellSize + cellSize / 2}
+                cy={y * cellSize + cellSize / 2}
+                r={Math.max(3, cellSize * 0.22)}
+                fill="var(--food)"
+                opacity={0.9}
+              />
+            ))}
+
+            {/* Attack vectors at this step (under agents so the dots draw on top). */}
+            {attackEventsAtStep.flatMap((atk) => {
+              const ax = atk.attacker_pos[1] * cellSize + cellSize / 2;
+              const ay = atk.attacker_pos[0] * cellSize + cellSize / 2;
+              if (atk.hits.length === 0) {
+                // Miss: short "puff" cross at attacker position.
+                const r = Math.max(6, cellSize * 0.55);
+                return [
+                  <g key={`miss-${atk.attacker}`}>
+                    <line
+                      x1={ax - r * 0.4}
+                      y1={ay - r * 0.4}
+                      x2={ax + r * 0.4}
+                      y2={ay + r * 0.4}
+                      stroke="var(--text-muted)"
+                      strokeWidth={1.2}
+                      strokeLinecap="round"
+                    />
+                    <line
+                      x1={ax - r * 0.4}
+                      y1={ay + r * 0.4}
+                      x2={ax + r * 0.4}
+                      y2={ay - r * 0.4}
+                      stroke="var(--text-muted)"
+                      strokeWidth={1.2}
+                      strokeLinecap="round"
+                    />
+                  </g>,
+                ];
+              }
+              return atk.hits.map((hit, idx) => {
+                const vx = hit.pos[1] * cellSize + cellSize / 2;
+                const vy = hit.pos[0] * cellSize + cellSize / 2;
+                const stroke = hit.killed ? 'var(--border)' : 'rgba(255, 61, 90, 0.55)';
+                const dash = hit.killed ? undefined : '4 3';
+                const width = hit.killed ? 2.4 : 1.6;
+                return (
+                  <g key={`atk-${atk.attacker}-${hit.id}-${idx}`}>
+                    <line
+                      x1={ax}
+                      y1={ay}
+                      x2={vx}
+                      y2={vy}
+                      stroke={stroke}
+                      strokeWidth={width}
+                      strokeDasharray={dash}
+                      strokeLinecap="round"
+                    />
+                    {/* Mark on the victim cell — bigger + bright for kills. */}
+                    <circle
+                      cx={vx}
+                      cy={vy}
+                      r={hit.killed ? Math.max(8, cellSize * 0.55) : Math.max(5, cellSize * 0.36)}
+                      fill="none"
+                      stroke="var(--border)"
+                      strokeWidth={hit.killed ? 2.4 : 1.4}
+                      strokeOpacity={hit.killed ? 0.9 : 0.55}
+                    />
+                    {hit.killed && (
+                      <>
+                        <line
+                          x1={vx - cellSize * 0.3}
+                          y1={vy - cellSize * 0.3}
+                          x2={vx + cellSize * 0.3}
+                          y2={vy + cellSize * 0.3}
+                          stroke="var(--border)"
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                        />
+                        <line
+                          x1={vx - cellSize * 0.3}
+                          y1={vy + cellSize * 0.3}
+                          x2={vx + cellSize * 0.3}
+                          y2={vy - cellSize * 0.3}
+                          stroke="var(--border)"
+                          strokeWidth={2}
+                          strokeLinecap="round"
+                        />
+                      </>
+                    )}
+                  </g>
+                );
+              });
+            })}
+
+            {/* Fading trails. */}
+            {log.agentIds.flatMap((agentId) => {
+              const trail = trailByAgent.get(agentId) ?? [];
+              const color = agentColor(agentId);
+              return trail.slice(0, -1).map((row, idx) => {
+                const ageRatio = (idx + 1) / (trail.length + 1);
+                const opacity = 0.08 + ageRatio * 0.22;
+                return (
+                  <circle
+                    key={`trail-${agentId}-${row.step}`}
+                    cx={row.x * cellSize + cellSize / 2}
+                    cy={row.y * cellSize + cellSize / 2}
+                    r={Math.max(2, cellSize * 0.18)}
+                    fill={color}
+                    opacity={opacity}
+                  />
+                );
+              });
+            })}
+
+            {/* Live agents. */}
+            {currentRows
+              .filter((row) => row.alive && row.y >= 0)
+              .map((row) => {
+                const color = agentColor(row.agentId);
+                const cx = row.x * cellSize + cellSize / 2;
+                const cy = row.y * cellSize + cellSize / 2;
+                const r = Math.max(5, cellSize * 0.42);
+                const isProposing = proposerAgentIds.has(row.agentId);
+                return (
+                  <g key={`agent-${row.agentId}`}>
+                    {isProposing && (
+                      <>
+                        {/* Animated pulse ring — re-keyed on (step, agentId)
+                            so the SVG animation restarts when the user
+                            scrubs the slider. */}
+                        <circle
+                          key={`pulse-${step}-${row.agentId}-a`}
+                          cx={cx}
+                          cy={cy}
+                          r={r}
+                          fill="none"
+                          stroke="var(--border)"
+                          strokeWidth={2}
+                        >
+                          <animate
+                            attributeName="r"
+                            from={r * 0.9}
+                            to={r * 2.8}
+                            dur="1.4s"
+                            repeatCount="indefinite"
+                          />
+                          <animate
+                            attributeName="opacity"
+                            from="0.9"
+                            to="0"
+                            dur="1.4s"
+                            repeatCount="indefinite"
+                          />
+                        </circle>
+                        {/* Static halo so the pulse is anchored. */}
+                        <circle
+                          cx={cx}
+                          cy={cy}
+                          r={r + 5}
+                          fill="none"
+                          stroke="var(--border)"
+                          strokeOpacity={0.5}
+                          strokeDasharray="3 4"
+                          strokeWidth={1.5}
+                        />
+                      </>
+                    )}
+                    <circle
+                      cx={cx}
+                      cy={cy}
+                      r={r + 2}
+                      fill="none"
+                      stroke={color}
+                      strokeOpacity={0.55}
+                      strokeWidth={1.5}
+                    />
+                    <circle cx={cx} cy={cy} r={r} fill={color} />
+                    <text
+                      x={cx}
+                      y={cy + 1}
+                      textAnchor="middle"
+                      dominantBaseline="middle"
+                      fontFamily="var(--font-display)"
+                      fontWeight={900}
+                      fontSize={Math.max(9, cellSize * 0.5)}
+                      fill="var(--panel-deep)"
+                    >
+                      {row.agentId}
+                    </text>
+                  </g>
+                );
+              })}
+          </svg>
+        </div>
+
+        <aside className={styles.side}>
+          <div className={styles.sideHead}>// AGENTS @ STEP {step}</div>
+          <ul className={styles.agentList}>
+            {log.agentIds.map((agentId) => {
+              const row = currentRows.find((r) => r.agentId === agentId);
+              const color = agentColor(agentId);
+              const proposalForAgent = ruleEventsAtStep.find(
+                (ev) => ev.agent_id === agentId,
+              );
+              if (!row) {
+                return (
+                  <li key={agentId} className={styles.agentRow} data-dead>
+                    <span
+                      className={styles.agentDot}
+                      style={{ background: 'var(--text-muted)' }}
+                    />
+                    <span className={styles.agentId}>#{agentId}</span>
+                    <span className={styles.agentMeta}>no data</span>
+                  </li>
+                );
+              }
+              if (!row.alive) {
+                return (
+                  <li key={agentId} className={styles.agentRow} data-dead>
+                    <span
+                      className={styles.agentDot}
+                      style={{ background: 'var(--text-muted)' }}
+                    />
+                    <span className={styles.agentId}>#{agentId}</span>
+                    <span className={styles.agentMeta}>DEAD</span>
+                  </li>
+                );
+              }
+              const showRuleDetail = row.action === 6 && proposalForAgent;
+              const attackForAgent = attackByAttacker.get(agentId);
+              const isAttacking = row.action === 5 && attackForAgent;
+              return (
+                <li
+                  key={agentId}
+                  className={styles.agentRow}
+                  data-proposing={proposalForAgent ? 'true' : undefined}
+                  data-attacking={isAttacking ? 'true' : undefined}
+                >
+                  <span
+                    className={styles.agentDot}
+                    style={{ background: color }}
+                  />
+                  <span className={styles.agentId}>#{agentId}</span>
+                  <span className={styles.agentMeta}>e{row.energy}</span>
+                  <span className={styles.agentAction}>
+                    {ACTION_GLYPHS[row.action ?? -1] ?? '·'}{' '}
+                    {actionLabel(row.action)}
+                  </span>
+                  {showRuleDetail && (
+                    <span className={styles.rulePayload} data-pending={!proposalForAgent.proposal}>
+                      {proposalForAgent.proposal
+                        ? `RULE: ${formatProposal(proposalForAgent.proposal)}`
+                        : 'RULE PAYLOAD · pending Phase 4 arbiter'}
+                      {proposalForAgent.accepted != null && (
+                        <span
+                          className={styles.ruleVerdict}
+                          data-ok={proposalForAgent.accepted}
+                        >
+                          {proposalForAgent.accepted ? 'ACCEPTED' : 'REJECTED'}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  {isAttacking && (
+                    <span
+                      className={styles.attackPayload}
+                      data-miss={attackForAgent.hits.length === 0}
+                    >
+                      {attackForAgent.hits.length === 0 ? (
+                        <span className={styles.attackLine}>
+                          ATTACK · NO TARGET
+                        </span>
+                      ) : (
+                        <span className={styles.attackLine}>
+                          ATTACK →{' '}
+                          {attackForAgent.hits.map((hit) => (
+                            <span
+                              key={hit.id}
+                              className={styles.victimChip}
+                              data-killed={hit.killed}
+                              style={{
+                                ['--victim-color' as string]: agentColor(hit.id),
+                              }}
+                            >
+                              <span
+                                className={styles.victimDot}
+                                style={{ background: agentColor(hit.id) }}
+                              />
+                              #{hit.id}
+                              {hit.killed && (
+                                <span className={styles.killedTag}>KILLED</span>
+                              )}
+                            </span>
+                          ))}
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+          <div className={styles.sideStats}>
+            <div className={styles.statRow}>
+              <span className={styles.statLabel}>ALIVE</span>
+              <span className={styles.statValue}>{aliveCount}</span>
+            </div>
+            <div className={styles.statRow}>
+              <span className={styles.statLabel}>FOOD</span>
+              <span className={styles.statValue}>
+                {log.world ? foodCells.length : '—'}
+              </span>
+            </div>
+            <div className={styles.statRow}>
+              <span className={styles.statLabel}>WALLS</span>
+              <span className={styles.statValue}>
+                {log.world ? walls.length : '—'}
+              </span>
+            </div>
+            <div className={styles.statRow}>
+              <span className={styles.statLabel}>GRID</span>
+              <span className={styles.statValue}>
+                {log.gridHeight}×{log.gridWidth}
+              </span>
+            </div>
+          </div>
+        </aside>
+      </div>
+
+      <div className={styles.controls}>
+        <button
+          type="button"
+          className={styles.playBtn}
+          onClick={() => {
+            if (step >= log.maxStep) setStep(1);
+            setPlaying((p) => !p);
+          }}
+          aria-label={playing ? 'Pause' : 'Play'}
+        >
+          {playing ? '❚❚ PAUSE' : '▶  PLAY'}
+        </button>
+
+        <div className={styles.speedGroup}>
+          <span className={styles.speedLabel}>SPEED</span>
+          {SPEEDS.map((s) => (
+            <button
+              key={s}
+              type="button"
+              className={styles.speedBtn}
+              data-active={s === speed}
+              onClick={() => setSpeed(s)}
+            >
+              {s}×
+            </button>
+          ))}
+        </div>
+
+        <div className={styles.sliderWrap}>
+          <input
+            type="range"
+            min={1}
+            max={log.maxStep}
+            value={step}
+            onChange={(e) => setStep(clamp(Number(e.target.value), 1, log.maxStep))}
+            className={styles.slider}
+            style={{
+              ['--progress' as string]: `${(step / Math.max(1, log.maxStep)) * 100}%`,
+            }}
+          />
+          {ruleEventStepList.length > 0 && (
+            <div className={styles.tickLayer} aria-hidden>
+              {ruleEventStepList.map((eventStep) => {
+                const pct = (eventStep / Math.max(1, log.maxStep)) * 100;
+                return (
+                  <button
+                    key={eventStep}
+                    type="button"
+                    className={styles.tick}
+                    style={{ left: `${pct}%` }}
+                    title={`Jump to rule event @ step ${eventStep}`}
+                    onClick={() => setStep(eventStep)}
+                  />
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        <input
+          type="number"
+          min={1}
+          max={log.maxStep}
+          value={step}
+          onChange={(e) =>
+            setStep(clamp(Number(e.target.value || 1), 1, log.maxStep))
+          }
+          className={styles.numberInput}
+        />
+      </div>
+
+      <p className={styles.note}>
+        {log.world
+          ? `Walls (${walls.length}) + food per step + rule events loaded from .world.json sidecar.`
+          : 'Agent positions only. Drop the matching .world.json next to the CSV for walls + food + rule events.'}
+      </p>
+    </Card>
+  );
+}

@@ -94,8 +94,8 @@ def main() -> None:
                 agent.observe(obs)
                 actions[agent.agent_id] = agent.act(obs)
 
-            observations, rewards, _dones, _info = arena.step(actions)
-            logger.log_step(arena, actions, rewards)
+            observations, rewards, _dones, info = arena.step(actions)
+            logger.log_step(arena, actions, rewards, info)
     finally:
         logger.close()
         renderer.close()

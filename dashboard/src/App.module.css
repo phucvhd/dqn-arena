@@ -1,0 +1,48 @@
+.shell {
+  min-height: 100vh;
+  padding: 28px 0 64px;
+}
+
+.container {
+  max-width: var(--max-w);
+  margin: 0 auto;
+  padding: 0 24px;
+}
+
+.stagger {
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.row, .rowSplit, .replayWrap {
+  animation: reveal-up 360ms cubic-bezier(0.2, 0.7, 0.2, 1) both;
+}
+
+.rowSplit {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 24px;
+}
+
+.replayWrap {
+  width: 100%;
+}
+
+.footer {
+  margin-top: 48px;
+  padding-top: 18px;
+  border-top: 1px dashed var(--divider);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--text-muted);
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+}
+
+.footMono {
+  color: var(--text-dim);
+}

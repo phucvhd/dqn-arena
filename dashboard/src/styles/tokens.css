@@ -1,0 +1,58 @@
+/*
+ * Design tokens for the Gu-Arena log viewer.
+ *
+ * Palette mirrors the pygame renderer (visualization/renderer.py) so the
+ * dashboard reads as one continuous product. Spacing + radii expressed
+ * in CSS variables so component styles never duplicate constants.
+ */
+:root {
+  /* --- core palette ------------------------------------------------ */
+  --bg:           #181820;
+  --bg-deep:      #0F0F16;
+  --panel:        #1F1F28;
+  --panel-deep:   #14141A;
+  --panel-elev:   #25252F;
+  --border:       #FF3D5A;
+  --border-dim:   #581E2D;
+  --border-glow:  rgba(255, 61, 90, 0.18);
+  --border-soft:  rgba(255, 61, 90, 0.32);
+  --divider:      #32323C;
+  --text:         #F4F4F6;
+  --text-dim:     #A0A0AA;
+  --text-muted:   #60606E;
+  --grid-line:    #262632;
+  --wall:         #4A4A56;
+  --food:         #7FEB6D;
+
+  /* --- agent palette ---------------------------------------------- */
+  --agent-0: #4FD9F4;
+  --agent-1: #9D5EE6;
+  --agent-2: #FFA94D;
+  --agent-3: #2DC4A0;
+  --agent-4: #F7D04A;
+  --agent-5: #E66C4D;
+  --agent-6: #F47CC8;
+  --agent-7: #C8C8DC;
+
+  /* --- typography ------------------------------------------------- */
+  --font-display: "Helvetica Neue", "Arial Black", "Impact", system-ui, sans-serif;
+  --font-body:    -apple-system, BlinkMacSystemFont, "Helvetica Neue", "Segoe UI", sans-serif;
+  --font-mono:    "Menlo", "Monaco", "JetBrains Mono", "SF Mono", "Courier New", monospace;
+
+  --label-tracking: 0.18em;
+
+  /* --- shape ------------------------------------------------------ */
+  --radius-card: 14px;
+  --radius-chip: 999px;
+  --radius-sm:   8px;
+
+  /* --- spacing ---------------------------------------------------- */
+  --gutter:      24px;
+  --gutter-sm:   12px;
+  --gutter-lg:   36px;
+  --max-w:       1280px;
+
+  /* --- shadow / glow ---------------------------------------------- */
+  --shadow-card: 0 1px 0 rgba(255, 61, 90, 0.06), 0 12px 36px rgba(0, 0, 0, 0.45);
+  --shadow-card-hover: 0 1px 0 rgba(255, 61, 90, 0.12), 0 18px 48px rgba(0, 0, 0, 0.55);
+}

@@ -205,6 +205,40 @@ def test_move_swap_pair_blocked():
     assert (arena.positions[1] == (0, 1)).all()
 
 
+def test_step_emits_attack_outcome_with_hits_and_kill_flag():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=3,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (2, 2)
+    arena.positions[1] = (2, 3)  # adjacent, will survive
+    arena.positions[2] = (1, 1)  # adjacent diagonally
+    arena.energies[1] = 100
+    arena.energies[2] = 5  # under |attack_damage|
+    _, _, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP, 2: ACTION_UP})
+    attacks = info["attacks"]
+    assert len(attacks) == 1, "only one attacker, one outcome"
+    outcome = attacks[0]
+    assert outcome["attacker"] == 0
+    assert outcome["attacker_pos"] == [2, 2]
+    hits_by_id = {h["id"]: h for h in outcome["hits"]}
+    assert set(hits_by_id) == {1, 2}
+    assert hits_by_id[1]["killed"] is False
+    assert hits_by_id[2]["killed"] is True
+    assert hits_by_id[2]["pos"] == [1, 1]
+
+
+def test_step_emits_attack_miss_with_empty_hits():
+    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
+                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+    arena = Arena(cfg)
+    arena.positions[0] = (0, 0)
+    arena.positions[1] = (4, 4)
+    _, _, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP})
+    assert info["attacks"] == [
+        {"attacker": 0, "attacker_pos": [0, 0], "hits": []}
+    ]
+
+
 def test_attack_kills_two_enemies_in_one_swing():
     """Phase 2: a single attack hits every adjacent enemy; both kill bonuses are credited."""
     cfg = GameConfig(grid_height=3, grid_width=3, n_agents=3,

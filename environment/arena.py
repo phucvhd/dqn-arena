@@ -29,7 +29,7 @@ from typing import Any
 import numpy as np
 
 from environment.config import GameConfig
-from environment.events import StepEvents
+from environment.events import AttackHit, AttackOutcome, StepEvents
 from training.reward import compute_rewards
 
 
@@ -273,12 +273,32 @@ class Arena:
             "kills": list(events.kills),
             "deaths": list(events.died),
             "rule_proposals": list(events.rule_proposed),
+            "attacks": [
+                {
+                    "attacker": atk.attacker_id,
+                    "attacker_pos": [atk.attacker_y, atk.attacker_x],
+                    "hits": [
+                        {
+                            "id": h.victim_id,
+                            "pos": [h.victim_y, h.victim_x],
+                            "killed": bool(h.killed),
+                        }
+                        for h in atk.hits
+                    ],
+                }
+                for atk in events.attacks
+            ],
         }
         return observations, rewards, dones, info
 
     # --------------------------------------------------------- resolvers
     def _resolve_attacks(self, actions: dict[int, int], events: StepEvents) -> None:
-        """Apply attack actions: 8-neighbour damage, kill bonus, miss penalty."""
+        """Apply attack actions: 8-neighbour damage, kill bonus, miss penalty.
+
+        Each attacker's outcome (hits, kills, position) is appended to
+        ``events.attacks`` so downstream consumers (logger, dashboard) can
+        reconstruct exactly which agent struck whom.
+        """
         cfg = self.config
         for agent_id, action in actions.items():
             if not self.alive[agent_id] or action != ACTION_ATTACK:
@@ -286,7 +306,7 @@ class Arena:
             self.energies[agent_id] += cfg.attack_cost
             ay = int(self.positions[agent_id, 0])
             ax = int(self.positions[agent_id, 1])
-            hit_any = False
+            outcome = AttackOutcome(attacker_id=agent_id, attacker_y=ay, attacker_x=ax)
             for j in range(cfg.n_agents):
                 if j == agent_id or not self.alive[j]:
                     continue
@@ -294,14 +314,17 @@ class Arena:
                 jx = int(self.positions[j, 1])
                 if max(abs(jy - ay), abs(jx - ax)) == 1:
                     self.energies[j] += cfg.attack_damage
-                    hit_any = True
+                    killed = False
                     if self.energies[j] <= cfg.energy_floor:
                         # Kill bonus is paid even if a simultaneous attacker
                         # also damaged the same victim — first hitter banks it.
                         if not any(victim == j for _, victim in events.kills):
                             self.energies[agent_id] += cfg.kill_bonus
                             events.kills.append((agent_id, j))
-            if not hit_any:
+                            killed = True
+                    outcome.hits.append(AttackHit(j, jy, jx, killed))
+            events.attacks.append(outcome)
+            if not outcome.hits:
                 events.attack_missed.append(agent_id)
 
     def _resolve_eats(self, actions: dict[int, int], events: StepEvents) -> None:
