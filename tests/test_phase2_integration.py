@@ -33,7 +33,7 @@ def combat_run(tmp_path_factory):
     energy_drops_after_attack: list[bool] = []
 
     observations = arena._all_observations()
-    with StepLogger(log_path) as logger:
+    with StepLogger(log_path, "round_phase2_integration") as logger:
         while not arena.is_done():
             actions: dict[int, int] = {}
             attack_targets_before: dict[int, int] = {}
@@ -91,7 +91,13 @@ def test_log_is_pandas_loadable(combat_run):
     df = pd.read_csv(combat_run["log_path"])
     cfg = combat_run["cfg"]
     arena = combat_run["arena"]
-    assert list(df.columns) == ["step", "agent_id", "action", "energy", "y", "x", "reward", "alive"]
+    assert list(df.columns) == [
+        "round_id", "step", "agent_id", "action",
+        "energy", "y", "x", "reward", "alive",
+        "agents_alive", "food_count",
+        "survival_tax", "food_spawn_rate", "attack_damage", "vision_range",
+        "rule_changed", "rule_change_detail",
+    ]
     # n_agents rows per step, for every step we ran.
     assert len(df) == cfg.n_agents * arena.step_count
     # Every agent appears at every step.
