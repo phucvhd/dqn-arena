@@ -50,8 +50,16 @@ def _parse_args() -> argparse.Namespace:
     p.add_argument("--metrics", type=Path, default=None,
                    help="Optional per-round metrics CSV (logs/training_metrics.csv)")
     p.add_argument("--checkpoint-interval", type=int, default=0,
-                   help="Save every N rounds (0 = disabled). Final round always saved if > 0.")
+                   help="Save every N rounds (0 = disabled). Final round always saved.")
     p.add_argument("--checkpoint-dir", type=Path, default=Path("checkpoints"))
+    p.add_argument("--resume", type=Path, default=None,
+                   help="Resume from a checkpoint directory (e.g. "
+                        "checkpoints/run01/round_005000). Loads each agent_<i>.pt "
+                        "and continues training. Point --checkpoint-dir somewhere "
+                        "new to avoid overwriting the source.")
+    p.add_argument("--reset-epsilon", action="store_true",
+                   help="When resuming, ignore the saved epsilon and start fresh "
+                        "from --epsilon-start (useful for fine-tuning runs).")
     return p.parse_args()
 
 
@@ -101,10 +109,38 @@ def _build_training_config(args: argparse.Namespace) -> TrainingConfig:
     )
 
 
+def _resume_agents(agents: dict[int, DQNAgent], resume_dir: Path,
+                   reset_epsilon: bool, epsilon_start: float) -> None:
+    """Load each agent from ``<resume_dir>/agent_<i>.pt``.
+
+    Each checkpoint restores policy + target weights, optimizer state, and
+    epsilon. When ``reset_epsilon`` is True, the saved epsilon is overridden
+    by ``epsilon_start`` so the resumed run begins with fresh exploration
+    (useful for fine-tuning a converged policy in a new environment).
+    """
+    if not resume_dir.is_dir():
+        raise FileNotFoundError(f"--resume dir does not exist: {resume_dir}")
+    print(f">>> Resuming from {resume_dir}")
+    for aid, agent in agents.items():
+        ckpt_path = resume_dir / f"agent_{aid}.pt"
+        if not ckpt_path.is_file():
+            raise FileNotFoundError(
+                f"missing checkpoint for agent {aid}: {ckpt_path}"
+            )
+        agent.load(ckpt_path)
+        if reset_epsilon:
+            agent.epsilon = epsilon_start
+        print(f"    agent_{aid}: epsilon={agent.epsilon:.4f}")
+
+
 def main() -> None:
     args = _parse_args()
     arena = _build_arena(args)
     agents = _build_agents(arena, args)
+
+    if args.resume is not None:
+        _resume_agents(agents, args.resume, args.reset_epsilon, args.epsilon_start)
+
     trainer = Trainer(arena, agents, _build_training_config(args))
 
     device = agents[0].device
@@ -129,6 +165,10 @@ def main() -> None:
         f"decisive_rounds={decisive}/{len(results)} avg_steps={avg_steps:.1f} "
         f"final_epsilon={last_eps:.4f}"
     )
+    final_dir = args.checkpoint_dir / f"round_{args.rounds:06d}"
+    print(f"final_checkpoint={final_dir}  ({args.agents} agents)")
+    if args.metrics is not None:
+        print(f"metrics_csv={args.metrics}")
 
 
 if __name__ == "__main__":

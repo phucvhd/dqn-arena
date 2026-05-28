@@ -53,6 +53,21 @@ class TrainingConfig:
     metrics_path: Path | None = None           # optional per-round CSV
     seed: int | None = None
 
+    def __post_init__(self) -> None:
+        # Sampling a minibatch needs at least batch_size transitions, so the
+        # warmup gate must be >= batch_size. Catching this at construction
+        # time turns a confusing "ValueError on sample" mid-training into an
+        # immediate, actionable error.
+        #
+        # Note: ``buffer_capacity < min_buffer`` is intentionally allowed —
+        # setting ``min_buffer`` larger than the capacity is a legitimate
+        # "disable learning entirely" idiom used in tests.
+        if self.min_buffer < self.batch_size:
+            raise ValueError(
+                f"min_buffer ({self.min_buffer}) must be >= batch_size "
+                f"({self.batch_size})"
+            )
+
 
 @dataclass
 class RoundResult:
@@ -212,10 +227,14 @@ class Trainer:
         return out_dir
 
     def _should_checkpoint(self, round_index: int, n_rounds: int) -> bool:
+        # Final round always saves so a long training run never ends empty-
+        # handed — even if the user forgot to pass --checkpoint-interval.
+        if round_index == n_rounds:
+            return True
         interval = self.config.checkpoint_interval
         if interval <= 0:
             return False
-        return round_index % interval == 0 or round_index == n_rounds
+        return round_index % interval == 0
 
     # ----------------------------------------------------------- metrics CSV
     def _open_metrics(self, path: Path) -> None:
