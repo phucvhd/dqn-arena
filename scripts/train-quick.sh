@@ -7,10 +7,12 @@ cd "$(dirname "$0")/.."
 RUN_TAG="${RUN_TAG:-smoke}"
 CKPT_DIR="checkpoints/${RUN_TAG}"
 METRICS_PATH="logs/training_metrics_${RUN_TAG}.csv"
+STEP_LOG_DIR="logs/${RUN_TAG}"
 
 echo ">>> Smoke training run"
 echo "    checkpoints -> ${CKPT_DIR}"
 echo "    metrics     -> ${METRICS_PATH}"
+echo "    step logs   -> ${STEP_LOG_DIR}/"
 
 uv run python train.py \
     --rounds 50 \
@@ -25,5 +27,6 @@ uv run python train.py \
     --checkpoint-interval 25 \
     --checkpoint-dir "${CKPT_DIR}" \
     --metrics "${METRICS_PATH}" \
+    --step-log-dir "${STEP_LOG_DIR}" \
     --seed 42 \
     "$@"

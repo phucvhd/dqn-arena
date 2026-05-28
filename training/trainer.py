@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +29,7 @@ import numpy as np
 from agents.dqn_agent import DQNAgent
 from environment.arena import Arena, observation_size
 from training.replay_buffer import ReplayBuffer
+from visualization.logger import StepLogger
 
 
 @dataclass
@@ -51,6 +53,7 @@ class TrainingConfig:
     checkpoint_interval: int = 0               # 0 = disabled
     checkpoint_dir: Path = field(default_factory=lambda: Path("checkpoints"))
     metrics_path: Path | None = None           # optional per-round CSV
+    step_log_dir: Path | None = None           # if set, write StepLogger CSVs here, one per round
     seed: int | None = None
 
     def __post_init__(self) -> None:
@@ -149,54 +152,62 @@ class Trainer:
         losses: list[float] = []
         zero_state = np.zeros(self.obs_dim, dtype=np.float32)
 
-        while not self.arena.is_done():
-            # Snapshot observations the agents acted on — these are the s_t we
-            # store in the buffer; next_obs after step() becomes s_{t+1}.
-            prev_obs = observations
+        step_logger = self._open_step_log(round_index)
+        try:
+            while not self.arena.is_done():
+                # Snapshot observations the agents acted on — these are the s_t we
+                # store in the buffer; next_obs after step() becomes s_{t+1}.
+                prev_obs = observations
 
-            actions: dict[int, int] = {}
-            for aid, agent in self.agents.items():
-                if not self.arena.alive[aid]:
-                    continue
-                obs_t = prev_obs.get(aid)
-                if obs_t is None:
-                    continue
-                agent.observe(obs_t)
-                actions[aid] = agent.act(obs_t)
+                actions: dict[int, int] = {}
+                for aid, agent in self.agents.items():
+                    if not self.arena.alive[aid]:
+                        continue
+                    obs_t = prev_obs.get(aid)
+                    if obs_t is None:
+                        continue
+                    agent.observe(obs_t)
+                    actions[aid] = agent.act(obs_t)
 
-            observations, rewards, dones, _info = self.arena.step(actions)
-            self.global_step += 1
+                observations, rewards, dones, info = self.arena.step(actions)
+                self.global_step += 1
 
-            for aid, action in actions.items():
-                reward = float(rewards.get(aid, 0.0))
-                done = bool(dones.get(aid, False))
-                next_state = observations.get(aid)
-                if next_state is None:
-                    # Agent died this step — buffer needs a same-shape next_state.
-                    next_state = zero_state
+                if step_logger is not None:
+                    step_logger.log_step(self.arena, actions, rewards, info)
 
-                state_t = prev_obs[aid]
-                self.buffers[aid].push(state_t, action, reward, next_state, done)
-                returns[aid] += reward
-                if not done:
-                    survived_steps[aid] += 1
+                for aid, action in actions.items():
+                    reward = float(rewards.get(aid, 0.0))
+                    done = bool(dones.get(aid, False))
+                    next_state = observations.get(aid)
+                    if next_state is None:
+                        # Agent died this step — buffer needs a same-shape next_state.
+                        next_state = zero_state
 
-                # Learn only if this agent's buffer has enough samples.
-                buf = self.buffers[aid]
-                if len(buf) >= cfg.min_buffer:
-                    batch = buf.sample(cfg.batch_size)
-                    loss = self.agents[aid].learn(batch)
-                    if loss is not None:
-                        losses.append(loss)
+                    state_t = prev_obs[aid]
+                    self.buffers[aid].push(state_t, action, reward, next_state, done)
+                    returns[aid] += reward
+                    if not done:
+                        survived_steps[aid] += 1
 
-            # One target sync covers every agent — keeps their target nets in
-            # sync with their respective policy nets at the same cadence.
-            if (
-                cfg.target_update_interval > 0
-                and self.global_step % cfg.target_update_interval == 0
-            ):
-                for agent in self.agents.values():
-                    agent.update_target()
+                    # Learn only if this agent's buffer has enough samples.
+                    buf = self.buffers[aid]
+                    if len(buf) >= cfg.min_buffer:
+                        batch = buf.sample(cfg.batch_size)
+                        loss = self.agents[aid].learn(batch)
+                        if loss is not None:
+                            losses.append(loss)
+
+                # One target sync covers every agent — keeps their target nets in
+                # sync with their respective policy nets at the same cadence.
+                if (
+                    cfg.target_update_interval > 0
+                    and self.global_step % cfg.target_update_interval == 0
+                ):
+                    for agent in self.agents.values():
+                        agent.update_target()
+        finally:
+            if step_logger is not None:
+                step_logger.close()
 
         for agent in self.agents.values():
             agent.decay_epsilon(cfg.epsilon_decay)
@@ -217,6 +228,22 @@ class Trainer:
             mean_loss=float(np.mean(losses)) if losses else float("nan"),
             epsilon=epsilon,
         )
+
+    # ---------------------------------------------------------- step logging
+    def _open_step_log(self, round_index: int) -> StepLogger | None:
+        """Open a per-round step CSV under ``step_log_dir`` if configured.
+
+        Filename format mirrors ``main.py``: ``round_<YYYYMMDD>_<HHMMSS>_<NNN>``.
+        ``NNN`` here is the trainer's round index, zero-padded so a 1k-round
+        run sorts naturally in the file browser.
+        """
+        if self.config.step_log_dir is None:
+            return None
+        out_dir = Path(self.config.step_log_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        round_id = f"round_{timestamp}_{round_index:06d}"
+        return StepLogger(out_dir / f"{round_id}.csv", round_id)
 
     # -------------------------------------------------------- checkpointing
     def checkpoint(self, round_index: int) -> Path:

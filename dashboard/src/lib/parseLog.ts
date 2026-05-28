@@ -26,16 +26,30 @@ import type {
 } from '../types';
 import { N_ACTIONS } from './actionLabels';
 
-const REQUIRED_COLUMNS = [
+const REQUIRED_BASE_COLUMNS = [
   'step',
   'agent_id',
   'action',
   'energy',
-  'y',
-  'x',
   'reward',
-  'alive',
 ] as const;
+
+// Each tuple is an OR group — at least one alias must be present. The first
+// alias is the canonical name (Phase 2.5 schema); the second is the legacy
+// name kept for backward compatibility with logs predating the rename.
+const REQUIRED_ALIAS_GROUPS: ReadonlyArray<readonly [string, string]> = [
+  ['pos_x', 'x'],
+  ['pos_y', 'y'],
+  ['is_alive', 'alive'],
+];
+
+function pickFirst(raw: Record<string, string | undefined>, keys: readonly string[]): string | undefined {
+  for (const k of keys) {
+    const v = raw[k];
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
 
 type RawCsvRow = Record<string, string | undefined>;
 
@@ -66,16 +80,23 @@ export function parseCsv(text: string, filename: string): ParseResult {
     return { ok: false, error: `CSV parse error: ${result.errors[0]!.message}` };
   }
   const cols = (result.meta.fields ?? []).map((c) => c.trim());
-  const missing = REQUIRED_COLUMNS.filter((c) => !cols.includes(c));
-  if (missing.length > 0) {
+  const missingBase = REQUIRED_BASE_COLUMNS.filter((c) => !cols.includes(c));
+  const missingAlias = REQUIRED_ALIAS_GROUPS.filter(
+    (group) => !group.some((alias) => cols.includes(alias)),
+  );
+  if (missingBase.length > 0 || missingAlias.length > 0) {
+    const missing = [
+      ...missingBase,
+      ...missingAlias.map((g) => `${g[0]} (or ${g[1]})`),
+    ];
     return {
       ok: false,
       error:
         `Missing column(s): ${missing.join(', ')}. ` +
-        'Expected columns: step, agent_id, action, energy, y, x, reward, alive ' +
+        'Expected columns: step, agent_id, energy, pos_x, pos_y, action, reward, is_alive ' +
         '[optional: round_id, agents_alive, food_count, survival_tax, ' +
         'food_spawn_rate, attack_damage, vision_range, rule_changed, ' +
-        'rule_change_detail].',
+        'rule_change_detail]. Older logs using y/x/alive are also accepted.',
     };
   }
 
@@ -107,10 +128,10 @@ export function parseCsv(text: string, filename: string): ParseResult {
       agentId,
       action: action === null || Number.isNaN(action) ? null : action,
       energy: toInt(raw.energy),
-      y: toInt(raw.y),
-      x: toInt(raw.x),
+      y: toInt(pickFirst(raw, ['pos_y', 'y'])),
+      x: toInt(pickFirst(raw, ['pos_x', 'x'])),
       reward: toFloat(raw.reward),
-      alive: toInt(raw.alive) === 1,
+      alive: toInt(pickFirst(raw, ['is_alive', 'alive'])) === 1,
       ...(agentsAlive    !== undefined && { agentsAlive }),
       ...(foodCount      !== undefined && { foodCount }),
       ...(survivalTax    !== undefined && { survivalTax }),

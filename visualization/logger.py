@@ -3,12 +3,13 @@
 Two files per round, sharing a base path:
 
 * ``round_<...>.csv`` — one row per agent per step with 17 columns:
-  ``[round_id, step, agent_id, action, energy, y, x, reward, alive,
-  agents_alive, food_count, survival_tax, food_spawn_rate, attack_damage,
-  vision_range, rule_changed, rule_change_detail]``. Pandas-loadable, the
-  canonical training log. The four config columns let Phase 5/6 analysers
-  trace how Arbiter rule changes correlate with behavioural shifts without
-  cross-referencing the sidecar.
+  ``[round_id, step, agent_id, energy, pos_x, pos_y, action, reward,
+  is_alive, agents_alive, food_count, survival_tax, food_spawn_rate,
+  attack_damage, vision_range, rule_changed, rule_change_detail]``. Column
+  layout matches the proposal submitted with the project, except
+  ``round_id`` (we never call rounds "episodes" in this codebase). The four
+  config columns let Phase 5/6 analysers trace how Arbiter rule changes
+  correlate with behavioural shifts without cross-referencing the sidecar.
 * ``round_<...>.world.json`` — everything that doesn't fit the per-agent
   row shape: the GameConfig snapshot, static wall layout, food cells per
   step, and rule-proposal events. Lets the dashboard reconstruct the
@@ -30,8 +31,8 @@ from environment.arena import Arena
 
 
 _COLUMNS = [
-    "round_id", "step", "agent_id", "action",
-    "energy", "y", "x", "reward", "alive",
+    "round_id", "step", "agent_id",
+    "energy", "pos_x", "pos_y", "action", "reward", "is_alive",
     "agents_alive", "food_count",
     "survival_tax", "food_spawn_rate", "attack_damage", "vision_range",
     "rule_changed", "rule_change_detail",
@@ -95,34 +96,33 @@ class StepLogger:
             raise RuntimeError("StepLogger is already closed.")
         step = arena.step_count
 
-        # Per-step aggregates / config snapshot — identical across rows of
-        # the same step, but written per-row so the CSV is self-contained
-        # (no need to join against the world sidecar to plot rule changes).
-        agents_alive = int(arena.alive.sum())
-        food_count = int(arena.food.sum())
-        survival_tax = arena.config.survival_tax
-        food_spawn_rate = arena.config.food_spawn_rate
-        attack_damage = arena.config.attack_damage
-        vision_range = arena.config.vision_size
-        rule_changed = 1 if info and info.get("rule_proposals") else 0
-        rule_change_detail = (
-            json.dumps(info["rule_proposals"]) if rule_changed else ""
-        )
+        # Prefer the snapshot the Arena hands us (info["world_state"]); fall
+        # back to reading the arena directly for callers that don't pass info
+        # (e.g. test fixtures that step manually).
+        world_state = (info or {}).get("world_state") or {}
+        agents_alive = int(world_state.get("agents_alive", arena.alive.sum()))
+        food_count = int(world_state.get("food_count", arena.food.sum()))
+        survival_tax = world_state.get("survival_tax", arena.config.survival_tax)
+        food_spawn_rate = world_state.get("food_spawn_rate", arena.config.food_spawn_rate)
+        attack_damage = world_state.get("attack_damage", arena.config.attack_damage)
+        vision_range = world_state.get("vision_range", arena.config.vision_size)
+        rule_changed = 1 if world_state.get("rule_changed") else 0
+        rule_change_detail = world_state.get("rule_change_detail", "") or ""
 
         for agent_id in range(arena.config.n_agents):
             if arena.alive[agent_id]:
-                y = int(arena.positions[agent_id, 0])
-                x = int(arena.positions[agent_id, 1])
+                pos_y = int(arena.positions[agent_id, 0])
+                pos_x = int(arena.positions[agent_id, 1])
             else:
-                y, x = -1, -1
+                pos_y, pos_x = -1, -1
             self._writer.writerow([
                 self._round_id,
                 step,
                 agent_id,
-                actions.get(agent_id, ""),
                 int(arena.energies[agent_id]),
-                y,
-                x,
+                pos_x,
+                pos_y,
+                actions.get(agent_id, ""),
                 f"{rewards.get(agent_id, 0.0):.4f}",
                 int(arena.alive[agent_id]),
                 agents_alive,

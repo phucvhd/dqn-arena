@@ -92,8 +92,8 @@ def test_log_is_pandas_loadable(combat_run):
     cfg = combat_run["cfg"]
     arena = combat_run["arena"]
     assert list(df.columns) == [
-        "round_id", "step", "agent_id", "action",
-        "energy", "y", "x", "reward", "alive",
+        "round_id", "step", "agent_id",
+        "energy", "pos_x", "pos_y", "action", "reward", "is_alive",
         "agents_alive", "food_count",
         "survival_tax", "food_spawn_rate", "attack_damage", "vision_range",
         "rule_changed", "rule_change_detail",

@@ -273,6 +273,21 @@ class Arena:
         observations = self._all_observations()
         dones: dict[int, bool] = {i: bool(not self.alive[i]) for i in range(cfg.n_agents)}
         dones["__all__"] = self.is_done()
+
+        # World-state snapshot for the logger / dashboard. Phase 2 leaves
+        # rule_changed=False and rule_change_detail="" because the Arbiter is
+        # not wired yet; Phase 4 populates them once a proposal is accepted.
+        world_state: dict[str, Any] = {
+            "agents_alive": int(self.alive.sum()),
+            "food_count": int(self.food.sum()),
+            "survival_tax": cfg.survival_tax,
+            "food_spawn_rate": cfg.food_spawn_rate,
+            "attack_damage": cfg.attack_damage,
+            "vision_range": cfg.vision_size,
+            "rule_changed": False,
+            "rule_change_detail": "",
+        }
+
         info: dict[str, Any] = {
             "events": events,
             "step": self.step_count,
@@ -280,6 +295,7 @@ class Arena:
             "kills": list(events.kills),
             "deaths": list(events.died),
             "rule_proposals": list(events.rule_proposed),
+            "world_state": world_state,
             "attacks": [
                 {
                     "attacker": atk.attacker_id,

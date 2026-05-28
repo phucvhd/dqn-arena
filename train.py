@@ -49,6 +49,10 @@ def _parse_args() -> argparse.Namespace:
 
     p.add_argument("--metrics", type=Path, default=None,
                    help="Optional per-round metrics CSV (logs/training_metrics.csv)")
+    p.add_argument("--step-log-dir", type=Path, default=None,
+                   help="If set, write a per-round StepLogger CSV (17 cols, "
+                        "matches main.py output) into this directory. One file per "
+                        "round, named round_<ts>_<NNNNNN>.csv.")
     p.add_argument("--checkpoint-interval", type=int, default=0,
                    help="Save every N rounds (0 = disabled). Final round always saved.")
     p.add_argument("--checkpoint-dir", type=Path, default=Path("checkpoints"))
@@ -105,6 +109,7 @@ def _build_training_config(args: argparse.Namespace) -> TrainingConfig:
         checkpoint_interval=args.checkpoint_interval,
         checkpoint_dir=args.checkpoint_dir,
         metrics_path=args.metrics,
+        step_log_dir=args.step_log_dir,
         seed=args.seed,
     )
 
@@ -169,6 +174,8 @@ def main() -> None:
     print(f"final_checkpoint={final_dir}  ({args.agents} agents)")
     if args.metrics is not None:
         print(f"metrics_csv={args.metrics}")
+    if args.step_log_dir is not None:
+        print(f"step_logs_dir={args.step_log_dir}  ({len(results)} CSV files)")
 
 
 if __name__ == "__main__":

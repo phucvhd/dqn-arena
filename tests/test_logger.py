@@ -31,8 +31,8 @@ def test_logger_writes_one_row_per_agent_per_step(tmp_path):
 
     df = pd.read_csv(log_path)
     assert list(df.columns) == [
-        "round_id", "step", "agent_id", "action",
-        "energy", "y", "x", "reward", "alive",
+        "round_id", "step", "agent_id",
+        "energy", "pos_x", "pos_y", "action", "reward", "is_alive",
         "agents_alive", "food_count",
         "survival_tax", "food_spawn_rate", "attack_damage", "vision_range",
         "rule_changed", "rule_change_detail",
@@ -44,10 +44,10 @@ def test_logger_writes_one_row_per_agent_per_step(tmp_path):
     # Each step has exactly n_agents rows.
     assert (df.groupby("step").size() == cfg.n_agents).all()
     # Dead agents are logged with position (-1, -1).
-    dead_rows = df[df["alive"] == 0]
+    dead_rows = df[df["is_alive"] == 0]
     if len(dead_rows):
-        assert (dead_rows["y"] == -1).all()
-        assert (dead_rows["x"] == -1).all()
+        assert (dead_rows["pos_y"] == -1).all()
+        assert (dead_rows["pos_x"] == -1).all()
 
 
 def test_logger_pandas_dtypes_are_numeric(tmp_path):
@@ -61,7 +61,7 @@ def test_logger_pandas_dtypes_are_numeric(tmp_path):
         logger.log_step(arena, actions, rewards)
 
     df = pd.read_csv(log_path)
-    for col in ["step", "agent_id", "action", "energy", "y", "x", "alive"]:
+    for col in ["step", "agent_id", "action", "energy", "pos_x", "pos_y", "is_alive"]:
         assert pd.api.types.is_integer_dtype(df[col]), f"{col} should be integer"
     assert pd.api.types.is_float_dtype(df["reward"])
 
