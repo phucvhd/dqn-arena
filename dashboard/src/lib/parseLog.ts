@@ -70,7 +70,12 @@ export function parseCsv(text: string, filename: string): ParseResult {
   if (missing.length > 0) {
     return {
       ok: false,
-      error: `Missing column(s): ${missing.join(', ')}. Expected schema: ${REQUIRED_COLUMNS.join(', ')}.`,
+      error:
+        `Missing column(s): ${missing.join(', ')}. ` +
+        'Expected columns: step, agent_id, action, energy, y, x, reward, alive ' +
+        '[optional: round_id, agents_alive, food_count, survival_tax, ' +
+        'food_spawn_rate, attack_damage, vision_range, rule_changed, ' +
+        'rule_change_detail].',
     };
   }
 
@@ -82,6 +87,21 @@ export function parseCsv(text: string, filename: string): ParseResult {
     const rawAction = raw.action;
     const action =
       rawAction === undefined || rawAction === '' ? null : toInt(rawAction);
+
+    // Optional Phase 2+ columns — only forwarded when present so consumers
+    // can distinguish "absent" from "zero".
+    const agentsAlive    = raw.agents_alive    !== undefined ? toInt(raw.agents_alive)     : undefined;
+    const foodCount      = raw.food_count      !== undefined ? toInt(raw.food_count)       : undefined;
+    const survivalTax    = raw.survival_tax    !== undefined ? toFloat(raw.survival_tax)   : undefined;
+    const foodSpawnRate  = raw.food_spawn_rate !== undefined ? toFloat(raw.food_spawn_rate): undefined;
+    const attackDamage   = raw.attack_damage   !== undefined ? toInt(raw.attack_damage)    : undefined;
+    const visionRange    = raw.vision_range    !== undefined ? toInt(raw.vision_range)     : undefined;
+    const ruleChanged    = raw.rule_changed    !== undefined ? toInt(raw.rule_changed) === 1 : undefined;
+    const ruleChangeDetail =
+      raw.rule_change_detail !== undefined && raw.rule_change_detail !== ''
+        ? raw.rule_change_detail
+        : undefined;
+
     rows.push({
       step,
       agentId,
@@ -91,6 +111,14 @@ export function parseCsv(text: string, filename: string): ParseResult {
       x: toInt(raw.x),
       reward: toFloat(raw.reward),
       alive: toInt(raw.alive) === 1,
+      ...(agentsAlive    !== undefined && { agentsAlive }),
+      ...(foodCount      !== undefined && { foodCount }),
+      ...(survivalTax    !== undefined && { survivalTax }),
+      ...(foodSpawnRate  !== undefined && { foodSpawnRate }),
+      ...(attackDamage   !== undefined && { attackDamage }),
+      ...(visionRange    !== undefined && { visionRange }),
+      ...(ruleChanged    !== undefined && { ruleChanged }),
+      ...(ruleChangeDetail !== undefined && { ruleChangeDetail }),
     });
   }
 

@@ -50,7 +50,7 @@ def main() -> None:
     observations = arena._all_observations()
     round_index = 1
     log_path = _new_log_path(round_index)
-    logger = StepLogger(log_path)
+    logger = StepLogger(log_path, log_path.stem)
     print(f"--- Round {round_index} start --- log={log_path}")
 
     final_printed = False
@@ -70,7 +70,7 @@ def main() -> None:
                 agents = _spawn_agents(config)
                 logger.close()
                 log_path = _new_log_path(round_index)
-                logger = StepLogger(log_path)
+                logger = StepLogger(log_path, log_path.stem)
                 observations = arena._all_observations()
                 final_printed = False
                 print(f"--- Round {round_index} start --- log={log_path}")
@@ -84,6 +84,7 @@ def main() -> None:
                         f"alive={len(survivors)} survivors={survivors} log={log_path}"
                     )
                     final_printed = True
+                    logger.close()
                 continue
 
             actions: dict[int, int] = {}

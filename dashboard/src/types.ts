@@ -20,6 +20,15 @@ export interface RawRow {
   x: number;
   reward: number;
   alive: boolean;
+  // Phase 2+ columns. All optional — old 8-column CSVs still parse.
+  agentsAlive?: number;
+  foodCount?: number;
+  survivalTax?: number;
+  foodSpawnRate?: number;
+  attackDamage?: number;
+  visionRange?: number;
+  ruleChanged?: boolean;
+  ruleChangeDetail?: string | null;
 }
 
 export interface AliveSample {
