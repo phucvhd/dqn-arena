@@ -133,6 +133,7 @@ class Trainer:
                 self._log_metrics(result)
                 if self._should_checkpoint(round_idx, n_rounds):
                     self.checkpoint(round_idx)
+                print(f"Round {round_idx} finished")
         finally:
             self._close_metrics()
         return results
