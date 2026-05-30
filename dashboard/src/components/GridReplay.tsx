@@ -1,11 +1,7 @@
 /**
  * GridReplay — scrub through the round and watch agents move on a grid.
  *
- * Attack events and rule events are read from ParsedLog directly (reconstructed
- * from CSV columns at parse time — no world.json sidecar needed).
- *
- * When an agent's action is ATTACK (id 5), the grid renders a dashed 3×3
- * range highlight in the agent's color to show the Chebyshev-1 zone.
+ * Side panel shows per-step detail: EAT +n, RECV –n, active rules, cumulative score.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -23,7 +19,8 @@ const SPEEDS = [0.5, 1, 2, 5] as const;
 const BASE_TICKS_PER_SEC = 10;
 const TRAIL_LENGTH = 4;
 const VIEWPORT_PX = 480;
-const ACTION_ATTACK = 5;
+const ACTION_EAT     = 4;
+const ACTION_ATTACK  = 5;
 const ACTION_PROPOSE = 6;
 
 type Speed = (typeof SPEEDS)[number];
@@ -37,6 +34,11 @@ function formatProposal(proposal: Record<string, number> | null): string {
   const entries = Object.entries(proposal);
   if (entries.length === 0) return '—';
   return entries.map(([k, v]) => `${k} → ${v}`).join(' · ');
+}
+
+function fmtReward(r: number): string {
+  const n = Math.round(r * 10) / 10;
+  return (n > 0 ? '+' : '') + n.toFixed(1);
 }
 
 export function GridReplay({ log }: GridReplayProps) {
@@ -91,7 +93,6 @@ export function GridReplay({ log }: GridReplayProps) {
   const gridPxWidth  = cellSize * log.gridWidth;
   const gridPxHeight = cellSize * log.gridHeight;
 
-  // Attack events from the CSV-based map (no sidecar needed).
   const attackEventsAtStep: AttackEvent[] = useMemo(
     () => log.attackEventsByStep.get(step) ?? [],
     [log.attackEventsByStep, step],
@@ -103,7 +104,6 @@ export function GridReplay({ log }: GridReplayProps) {
     return map;
   }, [attackEventsAtStep]);
 
-  // Rule events (Phase 4 — may be empty).
   const ruleEventsAtStep: RuleEvent[] = useMemo(
     () => (log.ruleEventsByStep ? log.ruleEventsByStep.get(step) ?? [] : []),
     [log.ruleEventsByStep, step],
@@ -119,7 +119,6 @@ export function GridReplay({ log }: GridReplayProps) {
     [ruleEventsAtStep],
   );
 
-  // Food grid from world.json sidecar; fall back to CSV count for the stat panel.
   const foodGrid  = log.foodByStep?.get(step);
   const foodCount = foodGrid
     ? foodGrid.reduce((s, v) => s + v, 0)
@@ -128,6 +127,27 @@ export function GridReplay({ log }: GridReplayProps) {
   const attacksThisStep = currentRows.filter(
     (r) => r.alive && r.action === ACTION_ATTACK,
   ).length;
+
+  // Active game config extracted from any row at the current step.
+  const currentConfig = useMemo(() => {
+    const row = currentRows.find((r) => r.survivalTax !== undefined)
+      ?? currentRows.find((r) => r.foodSpawnRate !== undefined)
+      ?? currentRows[0];
+    if (!row) return null;
+    return {
+      survivalTax:   row.survivalTax,
+      foodSpawnRate: row.foodSpawnRate,
+      attackDamage:  row.attackDamage,
+      visionRange:   row.visionRange,
+    };
+  }, [currentRows]);
+
+  const hasConfigData = currentConfig !== null && (
+    currentConfig.survivalTax   !== undefined ||
+    currentConfig.foodSpawnRate !== undefined ||
+    currentConfig.attackDamage  !== undefined ||
+    currentConfig.visionRange   !== undefined
+  );
 
   const trailByAgent = useMemo(() => {
     const result = new Map<number, RawRow[]>();
@@ -152,11 +172,6 @@ export function GridReplay({ log }: GridReplayProps) {
       index="08"
       right={
         <span className={styles.headerRight}>
-          {attackEventsAtStep.length > 0 && (
-            <span className={styles.headerAttackBadge}>
-              ATK × {attackEventsAtStep.length}
-            </span>
-          )}
           {ruleEventsAtStep.length > 0 && (
             <span className={styles.headerRuleBadge}>
               RULE × {ruleEventsAtStep.length}
@@ -180,7 +195,6 @@ export function GridReplay({ log }: GridReplayProps) {
           >
             <rect x={0} y={0} width={gridPxWidth} height={gridPxHeight} fill="var(--panel-deep)" />
 
-            {/* Grid lines */}
             {Array.from({ length: log.gridWidth + 1 }).map((_, col) => (
               <line key={`v-${col}`}
                 x1={col * cellSize} y1={0}
@@ -194,7 +208,6 @@ export function GridReplay({ log }: GridReplayProps) {
                 stroke="var(--grid-line)" strokeWidth={1} />
             ))}
 
-            {/* Food cells from world.json sidecar. */}
             {foodGrid && foodGrid.map((val, idx) => {
               if (val === 0) return null;
               const row = Math.floor(idx / log.gridWidth);
@@ -202,18 +215,12 @@ export function GridReplay({ log }: GridReplayProps) {
               const cx  = col * cellSize + cellSize / 2;
               const cy  = row * cellSize + cellSize / 2;
               return (
-                <circle
-                  key={`food-${idx}`}
-                  cx={cx}
-                  cy={cy}
+                <circle key={`food-${idx}`} cx={cx} cy={cy}
                   r={Math.max(2, cellSize * 0.2)}
-                  fill="var(--food)"
-                  opacity={0.85}
-                />
+                  fill="var(--food)" opacity={0.85} />
               );
             })}
 
-            {/* Attack range: 3×3 Chebyshev-1 zone around each attacking agent. */}
             {currentRows
               .filter((r) => r.alive && r.y >= 0 && r.action === ACTION_ATTACK)
               .map((r) => {
@@ -223,24 +230,16 @@ export function GridReplay({ log }: GridReplayProps) {
                 const y2Cell = Math.min(log.gridHeight - 1, r.y + 1);
                 const x2Cell = Math.min(log.gridWidth  - 1, r.x + 1);
                 return (
-                  <rect
-                    key={`range-${r.agentId}`}
-                    x={x1Cell * cellSize}
-                    y={y1Cell * cellSize}
+                  <rect key={`range-${r.agentId}`}
+                    x={x1Cell * cellSize} y={y1Cell * cellSize}
                     width={(x2Cell - x1Cell + 1) * cellSize}
                     height={(y2Cell - y1Cell + 1) * cellSize}
-                    fill={color}
-                    fillOpacity={0.09}
-                    stroke={color}
-                    strokeOpacity={0.55}
-                    strokeWidth={1.5}
-                    strokeDasharray="4 2"
-                    rx={3}
-                  />
+                    fill={color} fillOpacity={0.09}
+                    stroke={color} strokeOpacity={0.55}
+                    strokeWidth={1.5} strokeDasharray="4 2" rx={3} />
                 );
               })}
 
-            {/* Attack hit/miss vectors (drawn under agent dots). */}
             {attackEventsAtStep.flatMap((atk) => {
               const ax = atk.attacker_pos[1] * cellSize + cellSize / 2;
               const ay = atk.attacker_pos[0] * cellSize + cellSize / 2;
@@ -286,7 +285,6 @@ export function GridReplay({ log }: GridReplayProps) {
               });
             })}
 
-            {/* Fading trails */}
             {log.agentIds.flatMap((agentId) => {
               const trail = trailByAgent.get(agentId) ?? [];
               const color = agentColor(agentId);
@@ -303,14 +301,13 @@ export function GridReplay({ log }: GridReplayProps) {
               });
             })}
 
-            {/* Live agents */}
             {currentRows
               .filter((row) => row.alive && row.y >= 0)
               .map((row) => {
-                const color      = agentColor(row.agentId);
-                const cx         = row.x * cellSize + cellSize / 2;
-                const cy         = row.y * cellSize + cellSize / 2;
-                const r          = Math.max(5, cellSize * 0.42);
+                const color       = agentColor(row.agentId);
+                const cx          = row.x * cellSize + cellSize / 2;
+                const cy          = row.y * cellSize + cellSize / 2;
+                const r           = Math.max(5, cellSize * 0.42);
                 const isProposing = proposerAgentIds.has(row.agentId);
                 return (
                   <g key={`agent-${row.agentId}`}>
@@ -353,6 +350,7 @@ export function GridReplay({ log }: GridReplayProps) {
               const row              = currentRows.find((r) => r.agentId === agentId);
               const color            = agentColor(agentId);
               const proposalForAgent = ruleEventsAtStep.find((ev) => ev.agent_id === agentId);
+
               if (!row) {
                 return (
                   <li key={agentId} className={styles.agentRow} data-dead>
@@ -371,9 +369,15 @@ export function GridReplay({ log }: GridReplayProps) {
                   </li>
                 );
               }
+
+              const isEating       = row.action === ACTION_EAT;
+              const isAttacking    = row.action === ACTION_ATTACK;
               const showRuleDetail = row.action === ACTION_PROPOSE && proposalForAgent;
               const attackForAgent = attackByAttacker.get(agentId);
-              const isAttacking    = row.action === ACTION_ATTACK;
+              const recvAttacks    = row.receivedAttackFrom ?? [];
+              const dmgPerHit      = currentConfig?.attackDamage ?? 15;
+              const totalRecvDmg   = recvAttacks.length * dmgPerHit;
+
               return (
                 <li key={agentId}
                   className={styles.agentRow}
@@ -382,11 +386,32 @@ export function GridReplay({ log }: GridReplayProps) {
                 >
                   <span className={styles.agentDot} style={{ background: color }} />
                   <span className={styles.agentId}>#{agentId}</span>
-                  <span className={styles.agentMeta}>e{row.energy}</span>
+                  <span className={styles.agentMeta}>
+                    E: {row.energy}
+                  </span>
+
                   <span className={styles.agentAction}>
                     {ACTION_GLYPHS[row.action ?? -1] ?? '·'}{' '}
                     {actionLabel(row.action)}
                   </span>
+
+                  {/* Eat result */}
+                  {isEating && (
+                    <span className={styles.eatDetail} data-miss={row.reward <= 0 ? 'true' : 'false'}>
+                      {row.reward > 0
+                        ? `EAT  ${fmtReward(row.reward)}`
+                        : 'EAT · MISS'}
+                    </span>
+                  )}
+
+                  {/* Received damage */}
+                  {recvAttacks.length > 0 && (
+                    <span className={styles.recvDetail}>
+                      {`Damaged ${totalRecvDmg}  ·  ${recvAttacks.map((id) => `#${id}`).join(' ')}`}
+                    </span>
+                  )}
+
+                  {/* Rule proposal */}
                   {showRuleDetail && (
                     <span className={styles.rulePayload}
                       data-pending={!proposalForAgent.proposal}>
@@ -400,6 +425,8 @@ export function GridReplay({ log }: GridReplayProps) {
                       )}
                     </span>
                   )}
+
+                  {/* Attack detail */}
                   {isAttacking && (
                     <span className={styles.attackPayload}
                       data-miss={!attackForAgent || attackForAgent.hits.length === 0}>
@@ -429,6 +456,44 @@ export function GridReplay({ log }: GridReplayProps) {
               );
             })}
           </ul>
+
+          {/* Active rules */}
+          {hasConfigData && (
+            <div className={styles.rulesSection}>
+              <div className={styles.rulesSectionHead}>
+                <span>// ACTIVE RULES</span>
+                {ruleEventsAtStep.length > 0 && (
+                  <span className={styles.ruleChangedBadge}>CHANGED</span>
+                )}
+              </div>
+              {currentConfig?.survivalTax !== undefined && (
+                <div className={styles.ruleItem}>
+                  <span className={styles.ruleKey}>TAX</span>
+                  <span className={styles.ruleVal}>{currentConfig.survivalTax} / step</span>
+                </div>
+              )}
+              {currentConfig?.foodSpawnRate !== undefined && (
+                <div className={styles.ruleItem}>
+                  <span className={styles.ruleKey}>FOOD RATE</span>
+                  <span className={styles.ruleVal}>
+                    {(currentConfig.foodSpawnRate * 100).toFixed(1)}%
+                  </span>
+                </div>
+              )}
+              {currentConfig?.attackDamage !== undefined && (
+                <div className={styles.ruleItem}>
+                  <span className={styles.ruleKey}>ATK DMG</span>
+                  <span className={styles.ruleVal}>{currentConfig.attackDamage}</span>
+                </div>
+              )}
+              {currentConfig?.visionRange !== undefined && (
+                <div className={styles.ruleItem}>
+                  <span className={styles.ruleKey}>VISION</span>
+                  <span className={styles.ruleVal}>{currentConfig.visionRange}</span>
+                </div>
+              )}
+            </div>
+          )}
 
           <div className={styles.sideStats}>
             <div className={styles.statRow}>
@@ -503,6 +568,7 @@ export function GridReplay({ log }: GridReplayProps) {
       <p className={styles.note}>
         Dashed box = 3×3 attack range (Chebyshev-1). Solid line = hit · dashed = attack miss.
         {log.foodByStep ? ' Green dots = food (from world.json).' : ' Food count from CSV — drop world.json for grid overlay.'}
+        {' '}Σ = cumulative reward. Step badge = reward delta this step.
       </p>
     </Card>
   );
