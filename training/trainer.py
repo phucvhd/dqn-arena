@@ -54,6 +54,7 @@ class TrainingConfig:
     checkpoint_dir: Path = field(default_factory=lambda: Path("checkpoints"))
     metrics_path: Path | None = None           # optional per-round CSV
     step_log_dir: Path | None = None           # if set, write StepLogger CSVs here, one per round
+    step_log_mode: str = "full"                # "full" = every round; "quick" = first + last only
     seed: int | None = None
 
     def __post_init__(self) -> None:
@@ -131,7 +132,7 @@ class Trainer:
         results: list[RoundResult] = []
         try:
             for round_idx in range(1, n_rounds + 1):
-                result = self.run_round(round_idx)
+                result = self.run_round(round_idx, total_rounds=n_rounds)
                 results.append(result)
                 self._log_metrics(result)
                 if self._should_checkpoint(round_idx, n_rounds):
@@ -141,8 +142,12 @@ class Trainer:
             self._close_metrics()
         return results
 
-    def run_round(self, round_index: int) -> RoundResult:
-        """Run a single round and update each agent's parameters in-place."""
+    def run_round(self, round_index: int, total_rounds: int = 0) -> RoundResult:
+        """Run a single round and update each agent's parameters in-place.
+
+        ``total_rounds`` is passed by :meth:`train` so the quick-log mode can
+        identify the last round.  Default 0 means "unknown" — always log.
+        """
         cfg = self.config
         n_agents = self.arena.config.n_agents
 
@@ -152,7 +157,11 @@ class Trainer:
         losses: list[float] = []
         zero_state = np.zeros(self.obs_dim, dtype=np.float32)
 
-        step_logger = self._open_step_log(round_index)
+        step_logger = (
+            self._open_step_log(round_index)
+            if self._should_log_round(round_index, total_rounds)
+            else None
+        )
         try:
             while not self.arena.is_done():
                 # Snapshot observations the agents acted on — these are the s_t we
@@ -230,6 +239,18 @@ class Trainer:
         )
 
     # ---------------------------------------------------------- step logging
+    def _should_log_round(self, round_index: int, total_rounds: int) -> bool:
+        """Return True if this round should produce a step-log CSV.
+
+        ``total_rounds == 0`` means the caller did not provide a total (e.g.
+        direct :meth:`run_round` call from tests) — treat as always-log.
+        """
+        if self.config.step_log_dir is None:
+            return False
+        if self.config.step_log_mode == "quick":
+            return total_rounds == 0 or round_index == 1 or round_index == total_rounds
+        return True  # "full" — every round
+
     def _open_step_log(self, round_index: int) -> StepLogger | None:
         """Open a per-round step CSV under ``step_log_dir`` if configured.
 

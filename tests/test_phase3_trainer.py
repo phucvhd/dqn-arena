@@ -16,7 +16,6 @@ from training.trainer import Trainer, TrainingConfig
 def fast_arena() -> Arena:
     cfg = GameConfig(
         grid_height=6, grid_width=6, n_agents=3,
-        wall_density=0.0, food_spawn_rate=0.05,
         max_steps=40, seed=11,
     )
     return Arena(cfg)

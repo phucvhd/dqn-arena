@@ -38,7 +38,6 @@ def _build_game_config(cfg: dict[str, Any]) -> GameConfig:
     return GameConfig(
         grid_height=g.get("grid_height", 20),
         grid_width=g.get("grid_width", 20),
-        wall_density=g.get("wall_density", 0.05),
         food_spawn_rate=g.get("food_spawn_rate", 0.03),
         max_food_per_step=g.get("max_food_per_step", 3),
         n_agents=g.get("n_agents", 4),
@@ -90,6 +89,7 @@ def _build_training_config(cfg: dict[str, Any]) -> TrainingConfig:
         checkpoint_dir=Path(t.get("checkpoint_dir", "checkpoints")),
         metrics_path=Path(metrics) if metrics else None,
         step_log_dir=Path(step_log) if step_log else None,
+        step_log_mode=t.get("step_log_mode", "full"),
         seed=t.get("seed", None),
     )
 
@@ -207,7 +207,10 @@ def main() -> None:
     if training_config.metrics_path is not None:
         print(f"metrics_csv={training_config.metrics_path}")
     if training_config.step_log_dir is not None:
-        print(f"step_logs_dir={training_config.step_log_dir}  ({len(results)} CSV files)")
+        mode = training_config.step_log_mode
+        logged = 2 if (mode == "quick" and n_rounds > 2) else len(results)
+        label = "first + last" if mode == "quick" else f"{logged} rounds"
+        print(f"step_logs_dir={training_config.step_log_dir}  ({label} logged, mode={mode})")
 
 
 if __name__ == "__main__":

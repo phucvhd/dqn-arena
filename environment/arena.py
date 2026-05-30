@@ -17,7 +17,7 @@ Phase 2 conflict resolution:
   floor — dead agents skip Eat/Move/Propose so they cannot "act from the
   grave" for the remainder of the tick.
 * Move phase resolves intents simultaneously: each mover's destination is
-  checked against (a) walls / out-of-bounds, (b) stationary occupiers, (c)
+  checked against (a) out-of-bounds, (b) stationary occupiers, (c)
   other movers' destinations (higher-energy wins, ties broken by lower id),
   and (d) direct swap pairs (both blocked). Following a leaving neighbour is
   allowed.
@@ -54,8 +54,7 @@ _MOVE_DELTAS: dict[int, tuple[int, int]] = {
 # Observation channel indices.
 CH_FOOD = 0
 CH_ENEMY = 1
-CH_WALL = 2
-N_CHANNELS = 3
+N_CHANNELS = 2
 
 # Global vector length appended after the flattened spatial stack. Nine
 # scalars: agent energy, normalised (y, x), alive fraction, round progress,
@@ -82,7 +81,6 @@ class Arena:
         self.rng = np.random.default_rng(config.seed)
 
         # Allocated by reset().
-        self.walls: np.ndarray = np.zeros((config.grid_height, config.grid_width), dtype=np.int8)
         self.food: np.ndarray = np.zeros((config.grid_height, config.grid_width), dtype=np.int8)
         self.positions: np.ndarray = np.zeros((config.n_agents, 2), dtype=np.int16)
         self.energies: np.ndarray = np.zeros(config.n_agents, dtype=np.int32)
@@ -98,21 +96,11 @@ class Arena:
         cfg = self.config
         h, w = cfg.grid_height, cfg.grid_width
 
-        # Walls: random scatter; cells with walls cannot host agents or food.
-        n_walls = int(h * w * cfg.wall_density)
-        self.walls = np.zeros((h, w), dtype=np.int8)
-        if n_walls > 0:
-            wall_cells = self.rng.choice(h * w, size=n_walls, replace=False)
-            self.walls.flat[wall_cells] = 1
-
         self.food = np.zeros((h, w), dtype=np.int8)
 
-        empty_cells = np.argwhere(self.walls == 0)
+        empty_cells = np.argwhere(np.ones((h, w), dtype=np.int8))
         if len(empty_cells) < cfg.n_agents:
-            raise ValueError(
-                f"Grid {h}x{w} with wall_density={cfg.wall_density} cannot fit "
-                f"{cfg.n_agents} agents."
-            )
+            raise ValueError(f"Grid {h}x{w} cannot fit {cfg.n_agents} agents.")
         chosen = self.rng.choice(len(empty_cells), size=cfg.n_agents, replace=False)
         self.positions = empty_cells[chosen].astype(np.int16)
         self.energies = np.full(cfg.n_agents, cfg.start_energy, dtype=np.int32)
@@ -127,13 +115,13 @@ class Arena:
     def spawn_food(self) -> None:
         """Stochastically spawn food on empty, agent-free cells."""
         cfg = self.config
-        agent_mask = np.zeros_like(self.walls, dtype=bool)
+        agent_mask = np.zeros((cfg.grid_height, cfg.grid_width), dtype=bool)
         for i in range(cfg.n_agents):
             if self.alive[i]:
                 y, x = self.positions[i]
                 agent_mask[y, x] = True
 
-        eligible = (self.walls == 0) & (self.food == 0) & (~agent_mask)
+        eligible = (self.food == 0) & (~agent_mask)
         candidates = np.argwhere(eligible)
         if len(candidates) == 0:
             return
@@ -173,10 +161,9 @@ class Arena:
     def get_observation(self, agent_id: int) -> np.ndarray:
         """Return the flattened observation vector for ``agent_id``.
 
-        Layout: ``(frame_stack * N_CHANNELS * V * V) + GLOBAL_VEC_LEN``. Cells
-        beyond the grid edge are reported as walls so the agent treats the
-        boundary as impassable. Dead agents get a zero vector with the same
-        shape so collate logic downstream stays simple.
+        Layout: ``(frame_stack * N_CHANNELS * V * V) + GLOBAL_VEC_LEN``.
+        Dead agents get a zero vector with the same shape so collate logic
+        downstream stays simple.
         """
         cfg = self.config
         v = cfg.vision_size
@@ -189,8 +176,6 @@ class Arena:
 
         food_layer = np.zeros((v, v), dtype=np.float32)
         enemy_layer = np.zeros((v, v), dtype=np.float32)
-        # Off-map cells read as walls -> default the layer to ones.
-        wall_layer = np.ones((v, v), dtype=np.float32)
 
         h, w = cfg.grid_height, cfg.grid_width
         for dy in range(-half, half + 1):
@@ -198,7 +183,6 @@ class Arena:
                 gy, gx = y + dy, x + dx
                 ly, lx = dy + half, dx + half
                 if 0 <= gy < h and 0 <= gx < w:
-                    wall_layer[ly, lx] = float(self.walls[gy, gx])
                     food_layer[ly, lx] = float(self.food[gy, gx])
 
         for j in range(cfg.n_agents):
@@ -209,7 +193,7 @@ class Arena:
             if -half <= dy <= half and -half <= dx <= half:
                 enemy_layer[dy + half, dx + half] = 1.0
 
-        frame = np.stack([food_layer, enemy_layer, wall_layer], axis=0)  # (3, V, V)
+        frame = np.stack([food_layer, enemy_layer], axis=0)  # (2, V, V)
 
         history = self._frame_history[agent_id]
         history.append(frame)
@@ -369,8 +353,8 @@ class Arena:
         """Resolve simultaneous moves with energy-priority conflict handling.
 
         Pipeline:
-          1. Parse intents (skip dead / non-movers). Reject out-of-bounds and
-             wall destinations as invalid_action.
+          1. Parse intents (skip dead / non-movers). Reject out-of-bounds
+             destinations as invalid_action.
           2. Reject intents whose destination is occupied by a stationary
              agent (one that is alive but not in the mover set).
           3. Group remaining intents by destination; the highest-energy
@@ -390,9 +374,6 @@ class Arena:
             dy, dx = _MOVE_DELTAS[action]
             ny, nx = ay + dy, ax + dx
             if not (0 <= ny < cfg.grid_height and 0 <= nx < cfg.grid_width):
-                events.invalid_action.append(agent_id)
-                continue
-            if self.walls[ny, nx] == 1:
                 events.invalid_action.append(agent_id)
                 continue
             intents[agent_id] = (ny, nx)

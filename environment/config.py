@@ -22,7 +22,6 @@ class GameConfig:
     # World ---------------------------------------------------------------
     grid_height: int = 20
     grid_width: int = 20
-    wall_density: float = 0.05            # fraction of cells initialised as walls
     food_spawn_rate: float = 0.03         # per eligible cell, per step
     max_food_per_step: int = 3            # cap on newly spawned food each step
 

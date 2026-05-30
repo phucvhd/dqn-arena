@@ -31,7 +31,6 @@ _TEXT        = (244, 244, 246)
 _TEXT_DIM    = (160, 160, 170)
 _TEXT_MUTED  = ( 96,  96, 110)
 _GRID_LINE   = ( 38,  38,  50)
-_WALL        = ( 74,  74,  86)
 _FOOD        = (127, 235, 109)   # mint green — "scarce resource"
 
 _AGENT_COLORS = (
@@ -228,17 +227,10 @@ class Renderer:
             y = rect.top + row * self.cell
             pygame.draw.line(self.window, _GRID_LINE, (rect.left, y), (rect.right, y))
 
-        # Walls + food.
+        # Food.
         for row in range(cfg.grid_height):
             for col in range(cfg.grid_width):
-                if arena.walls[row, col]:
-                    cell_rect = pygame.Rect(
-                        rect.left + col * self.cell + 2,
-                        rect.top + row * self.cell + 2,
-                        self.cell - 4, self.cell - 4,
-                    )
-                    pygame.draw.rect(self.window, _WALL, cell_rect, border_radius=4)
-                elif arena.food[row, col]:
+                if arena.food[row, col]:
                     cx = rect.left + col * self.cell + self.cell // 2
                     cy = rect.top + row * self.cell + self.cell // 2
                     pygame.draw.circle(self.window, _FOOD, (cx, cy), max(3, self.cell // 4))

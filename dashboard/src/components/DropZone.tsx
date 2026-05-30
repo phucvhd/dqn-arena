@@ -1,45 +1,96 @@
 /**
- * DropZone — landing screen rendered until a CSV is loaded.
+ * DropZone — landing screen rendered until logs are loaded.
  *
- * Accepts files via drag-and-drop OR click-to-pick. Supports multi-file
- * selection so the user can drop the `round_*.csv` together with its
- * companion `round_*.world.json` in one gesture (the world JSON unlocks
- * the walls + food + rule-event rendering inside the replay).
- *
- * Parse errors surface inline as a pink-tinted message so the user
- * understands what went wrong without opening devtools.
+ * Accepts .csv files and optional .world.json sidecars, either as individual
+ * files or as a whole log folder (drag-and-drop). Files are paired by round
+ * stem (`round_YYYYMMDD_HHMMSS_NNN`) and parsed together so food + wall data
+ * from the sidecar is merged automatically.
  */
 import { useCallback, useRef, useState } from 'react';
 import type { ChangeEvent, DragEvent } from 'react';
 
-import { parseFiles } from '../lib/parseLog';
+import { parseRoundFiles } from '../lib/parseLog';
 import type { ParsedLog } from '../types';
 import styles from './DropZone.module.css';
 
+// ---------------------------------------------------------------------------
+// Helpers for folder drag-and-drop via the FileSystem API
+// ---------------------------------------------------------------------------
+
+function fileFromEntry(entry: FileSystemFileEntry): Promise<File> {
+  return new Promise((resolve, reject) => entry.file(resolve, reject));
+}
+
+function readDirFlat(dir: FileSystemDirectoryEntry): Promise<File[]> {
+  return new Promise((resolve, reject) => {
+    dir.createReader().readEntries(async (entries) => {
+      const files: File[] = [];
+      for (const e of entries) {
+        if (e.isFile) files.push(await fileFromEntry(e as FileSystemFileEntry));
+      }
+      resolve(files);
+    }, reject);
+  });
+}
+
+async function collectFiles(transfer: DataTransfer): Promise<File[]> {
+  const all: File[] = [];
+  // Prefer the FileSystem Entry API so folders are traversed one level deep.
+  if (transfer.items && transfer.items.length > 0) {
+    for (const item of Array.from(transfer.items)) {
+      const entry = item.webkitGetAsEntry?.();
+      if (!entry) continue;
+      if (entry.isFile) {
+        all.push(await fileFromEntry(entry as FileSystemFileEntry));
+      } else if (entry.isDirectory) {
+        all.push(...await readDirFlat(entry as FileSystemDirectoryEntry));
+      }
+    }
+    if (all.length > 0) return all;
+  }
+  // Fallback for browsers without webkitGetAsEntry.
+  return Array.from(transfer.files ?? []);
+}
+
+export interface LogEntry {
+  log: ParsedLog;
+  filename: string;
+}
+
 export interface DropZoneProps {
-  onLoad: (data: ParsedLog, filename: string, hasWorld: boolean) => void;
+  onLoad: (entries: LogEntry[]) => void;
 }
 
 export function DropZone({ onLoad }: DropZoneProps) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [dragOver, setDragOver] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [error, setError]   = useState<string | null>(null);
+  const [busy, setBusy]     = useState(false);
 
   const handleFiles = useCallback(
     async (files: File[]) => {
       setBusy(true);
       setError(null);
       try {
-        const result = await parseFiles(files);
-        if (!result.ok) {
-          setError(result.error);
+        const results = await parseRoundFiles(files);
+        const failed  = results.filter((r) => !r.ok);
+        const ok      = results.filter((r) => r.ok);
+
+        if (ok.length === 0) {
+          const msg = failed[0]!.ok === false ? failed[0].error : 'No valid CSV files.';
+          setError(msg);
           return;
         }
-        onLoad(result.data, result.filename, result.hasWorld);
+        if (failed.length > 0) {
+          const names = failed
+            .map((r, i) => (r.ok ? '' : `file ${i + 1}: ${r.error}`))
+            .filter(Boolean)
+            .join(' · ');
+          setError(`${failed.length} file(s) skipped — ${names}`);
+        }
+        onLoad(ok.map((r) => ({ log: r.data, filename: r.filename })));
       } catch (err) {
-        const message = err instanceof Error ? err.message : 'Failed to read file.';
-        setError(message);
+        setError(err instanceof Error ? err.message : 'Failed to read file.');
       } finally {
         setBusy(false);
       }
@@ -51,9 +102,9 @@ export function DropZone({ onLoad }: DropZoneProps) {
     (event: DragEvent<HTMLDivElement>) => {
       event.preventDefault();
       setDragOver(false);
-      const files = Array.from(event.dataTransfer.files ?? []);
-      if (files.length === 0) return;
-      void handleFiles(files);
+      void collectFiles(event.dataTransfer).then((files) => {
+        if (files.length > 0) void handleFiles(files);
+      });
     },
     [handleFiles],
   );
@@ -72,26 +123,20 @@ export function DropZone({ onLoad }: DropZoneProps) {
     <div className={styles.page}>
       <div className={styles.brand}>
         <div className={styles.brandText}>GU·ARENA</div>
-        <div className={styles.brandSub}>LOG VIEWER · v0.2</div>
+        <div className={styles.brandSub}>LOG VIEWER · v0.3</div>
       </div>
 
       <div
         className={[
           styles.dropzone,
           dragOver ? styles.dropzoneActive : '',
-          busy ? styles.dropzoneBusy : '',
+          busy     ? styles.dropzoneBusy  : '',
         ]
           .filter(Boolean)
           .join(' ')}
         onClick={() => inputRef.current?.click()}
-        onDragEnter={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
-        onDragOver={(e) => {
-          e.preventDefault();
-          setDragOver(true);
-        }}
+        onDragEnter={(e) => { e.preventDefault(); setDragOver(true); }}
+        onDragOver={(e)  => { e.preventDefault(); setDragOver(true); }}
         onDragLeave={() => setDragOver(false)}
         onDrop={onDrop}
         role="button"
@@ -119,18 +164,19 @@ export function DropZone({ onLoad }: DropZoneProps) {
 
         <div className={styles.tag}>// INPUT</div>
         <div className={styles.headline}>
-          {dragOver ? 'RELEASE TO LOAD' : 'DROP ROUND CSV HERE'}
+          {dragOver ? 'RELEASE TO LOAD' : 'DROP LOGS OR FOLDER HERE'}
         </div>
         <div className={styles.subhead}>
-          {busy ? 'PARSING…' : 'or click to browse'}
+          {busy ? 'PARSING…' : 'CSV + world.json pairs · or entire logs/ folder'}
         </div>
 
         <div className={styles.schema}>
-          <span className={styles.schemaLabel}>OPTIONAL — DROP TOGETHER</span>
+          <span className={styles.schemaLabel}>ACCEPTED FORMAT</span>
           <div className={styles.schemaPills}>
             <code className={styles.schemaCode}>round_*.csv</code>
             <span className={styles.plus}>+</span>
             <code className={styles.schemaCode}>round_*.world.json</code>
+            <span className={styles.plus}>×N</span>
           </div>
         </div>
       </div>
@@ -143,7 +189,7 @@ export function DropZone({ onLoad }: DropZoneProps) {
       )}
 
       <div className={styles.tip}>
-        CSV alone → positional-only replay. CSV + <code>.world.json</code> → walls, food, rule events.
+        Drop a folder to auto-load all rounds — CSV + world.json pairs are matched by round id.
       </div>
     </div>
   );

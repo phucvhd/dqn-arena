@@ -25,7 +25,6 @@ from training.trainer import Trainer, TrainingConfig
 def integration_run(tmp_path: Path):
     cfg = GameConfig(
         grid_height=8, grid_width=8, n_agents=3,
-        wall_density=0.0, food_spawn_rate=0.05,
         max_steps=80, seed=17,
     )
     arena = Arena(cfg)
@@ -112,7 +111,6 @@ def test_resume_picks_up_saved_weights(tmp_path: Path):
     """Train -> save -> load into fresh agents -> resumed weights must match."""
     cfg = GameConfig(
         grid_height=6, grid_width=6, n_agents=3,
-        wall_density=0.0, food_spawn_rate=0.05,
         max_steps=40, seed=23,
     )
     arena = Arena(cfg)
