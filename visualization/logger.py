@@ -88,6 +88,7 @@ class StepLogger:
         self._grid_height: int | None = None
         self._grid_width: int | None = None
         self._world_steps: list[dict[str, Any]] = []
+        self._rule_events: list[dict[str, Any]] = []
 
     def log_step(
         self,
@@ -113,6 +114,16 @@ class StepLogger:
 
         # Buffer per-step food grid (flat row-major 0/1 ints).
         self._world_steps.append({"step": step, "food": arena.food.flatten().tolist()})
+
+        # Collect Phase 4 rule events (proposal + Arbiter verdict) for the sidecar.
+        for re in (info or {}).get("rule_events", []):
+            self._rule_events.append({
+                "step": step,
+                "agent_id": re["agent_id"],
+                "proposal": re["proposal"],
+                "accepted": re["accepted"],
+                "reason": re["reason"],
+            })
 
         world_state = (info or {}).get("world_state") or {}
         agents_alive = int(world_state.get("agents_alive", arena.alive.sum()))
@@ -176,6 +187,7 @@ class StepLogger:
                 "grid_height": self._grid_height,
                 "grid_width": self._grid_width,
                 "steps": self._world_steps,
+                "rule_events": self._rule_events,
             }
             sidecar_path = self.path.with_suffix(".world.json")
             sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")

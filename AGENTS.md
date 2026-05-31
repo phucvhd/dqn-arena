@@ -10,7 +10,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 **Gu-Arena** — a Multi-Agent Reinforcement Learning sandbox: agents compete over scarce resources in a grid world until a single survivor remains. The design philosophy is **"Cổ Độc"** — no permanent equilibrium, no immortality, no permanent peace, resources always scarce. Every design decision must serve elimination of all but one agent.
 
-The repository is currently a skeleton — `main.py` is empty, `src/` is empty. All code is yet to be written, following the phase plan below.
+Phases 1–4 are complete. The codebase is fully functional through the Governance layer. Phase 5 (Scenarios) is next.
 
 ## Working with Steve
 

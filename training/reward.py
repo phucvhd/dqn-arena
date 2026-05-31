@@ -6,8 +6,9 @@ calls :func:`compute_rewards` to convert events into a per-agent reward dict.
 The Phase 3 trainer reuses the same function so any future tweak to shaping
 propagates everywhere at once.
 
-``rule_proposed`` carries no reward yet — Phase 4 will introduce
-``rule_approved`` once the Arbiter validates proposals.
+Phase 4 wires ``rule_approved`` — each proposer whose proposal was accepted
+by the Arbiter receives ``config.reward_rule_change`` (+3.0).  Rejected
+proposals carry no reward.
 """
 from __future__ import annotations
 
@@ -44,5 +45,8 @@ def compute_rewards(events: StepEvents, config: GameConfig) -> dict[int, float]:
 
     for agent_id in events.died:
         bump(agent_id, config.reward_die)
+
+    for agent_id, _param, _new_val in events.rule_approved:
+        bump(agent_id, config.reward_rule_change)
 
     return rewards
