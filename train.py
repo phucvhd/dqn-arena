@@ -33,6 +33,20 @@ def _load_yaml(path: Path) -> dict[str, Any]:
     return data or {}
 
 
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge override into base; override wins on conflicts."""
+    result = dict(base)
+    for key, val in override.items():
+        if key in result and isinstance(result[key], dict) and isinstance(val, dict):
+            result[key] = _deep_merge(result[key], val)
+        else:
+            result[key] = val
+    return result
+
+
+_BASE_CONFIG = Path("application.yaml")
+
+
 def _build_game_config(cfg: dict[str, Any]) -> GameConfig:
     g = cfg.get("game", {})
     return GameConfig(
@@ -43,6 +57,8 @@ def _build_game_config(cfg: dict[str, Any]) -> GameConfig:
         n_agents=g.get("n_agents", 4),
         start_energy=g.get("start_energy", 100),
         survival_tax=g.get("survival_tax", -1),
+        tax_escalation_rate=g.get("tax_escalation_rate", 0.05),
+        tax_escalation_cap=g.get("tax_escalation_cap", -10),
         move_cost=g.get("move_cost", -1),
         attack_cost=g.get("attack_cost", -5),
         attack_damage=g.get("attack_damage", -15),
@@ -157,7 +173,9 @@ def main() -> None:
     if not args.config.is_file():
         raise FileNotFoundError(f"Config file not found: {args.config}")
 
-    cfg = _load_yaml(args.config)
+    cfg = _load_yaml(_BASE_CONFIG) if _BASE_CONFIG.is_file() else {}
+    if args.config != _BASE_CONFIG:
+        cfg = _deep_merge(cfg, _load_yaml(args.config))
     run_cfg = cfg.get("run", {})
 
     game_config = _build_game_config(cfg)

@@ -182,7 +182,7 @@ class Trainer:
                 self.global_step += 1
 
                 if step_logger is not None:
-                    step_logger.log_step(self.arena, actions, rewards, info)
+                    step_logger.log_step(self.arena, actions, info)
 
                 for aid, action in actions.items():
                     reward = float(rewards.get(aid, 0.0))

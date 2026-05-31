@@ -18,12 +18,12 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ROUNDS="${ROUNDS:-5000}"
+ROUNDS="500"
 AGENTS="${AGENTS:-4}"
-GRID="${GRID:-20}"
+GRID="${GRID:-10}"
 MAX_STEPS="${MAX_STEPS:-1000}"
 SEED="${SEED:-42}"
-RUN_TAG="${RUN_TAG:-run01}"
+RUN_TAG="run06"
 CKPT_INTERVAL="${CKPT_INTERVAL:-500}"
 RESUME="${RESUME:-}"
 

@@ -56,7 +56,7 @@ def combat_run(tmp_path_factory):
                         attack_targets_before[j] = int(arena.energies[j])
 
             observations, rewards, _, info = arena.step(actions)
-            logger.log_step(arena, actions, rewards)
+            logger.log_step(arena, actions)
 
             total_kills += len(info["kills"])
             for j, e_before in attack_targets_before.items():

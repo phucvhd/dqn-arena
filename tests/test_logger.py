@@ -35,7 +35,7 @@ def test_logger_writes_one_row_per_agent_per_step(tmp_path):
                 if arena.alive[agent.agent_id]:
                     actions[agent.agent_id] = agent.act(observations.get(agent.agent_id))
             observations, rewards, _, info = arena.step(actions)
-            logger.log_step(arena, actions, rewards, info)
+            logger.log_step(arena, actions, info)
 
     df = pd.read_csv(log_path)
     assert list(df.columns) == _EXPECTED_COLUMNS
@@ -56,8 +56,8 @@ def test_logger_pandas_dtypes_are_numeric(tmp_path):
     log_path = tmp_path / "round.csv"
     with StepLogger(log_path, "round_test_dtypes") as logger:
         actions = {0: 0, 1: 0}
-        _, rewards, _, info = arena.step(actions)
-        logger.log_step(arena, actions, rewards, info)
+        _, _, _, info = arena.step(actions)
+        logger.log_step(arena, actions, info)
 
     df = pd.read_csv(log_path)
     for col in ["step", "agent_id", "action", "energy", "pos_x", "pos_y", "is_alive"]:
@@ -72,7 +72,7 @@ def test_logger_raises_after_close(tmp_path):
     logger = StepLogger(log_path, "round_test_close")
     logger.close()
     try:
-        logger.log_step(arena, {}, {})
+        logger.log_step(arena, {})
     except RuntimeError:
         return
     raise AssertionError("log_step should have raised after close()")
@@ -91,8 +91,8 @@ def test_attack_columns_populated_when_agent_hits(tmp_path):
 
     log_path = tmp_path / "round.csv"
     with StepLogger(log_path, "round_test_attack") as logger:
-        _, rewards, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP})
-        logger.log_step(arena, {0: ACTION_ATTACK, 1: ACTION_UP}, rewards, info)
+        _, _, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP})
+        logger.log_step(arena, {0: ACTION_ATTACK, 1: ACTION_UP}, info)
 
     df = pd.read_csv(log_path, dtype=str, keep_default_na=False)
     row0 = df[df["agent_id"] == "0"].iloc[0]
@@ -113,8 +113,8 @@ def test_attack_columns_empty_when_no_attack(tmp_path):
     arena = Arena(cfg)
     log_path = tmp_path / "round.csv"
     with StepLogger(log_path, "round_test_no_attack") as logger:
-        _, rewards, _, info = arena.step({0: ACTION_UP, 1: ACTION_UP})
-        logger.log_step(arena, {0: ACTION_UP, 1: ACTION_UP}, rewards, info)
+        _, _, _, info = arena.step({0: ACTION_UP, 1: ACTION_UP})
+        logger.log_step(arena, {0: ACTION_UP, 1: ACTION_UP}, info)
 
     df = pd.read_csv(log_path, dtype=str)
     assert (df["attack_target"].fillna("") == "").all()
@@ -134,8 +134,8 @@ def test_attack_columns_empty_on_miss(tmp_path):
 
     log_path = tmp_path / "round.csv"
     with StepLogger(log_path, "round_test_miss") as logger:
-        _, rewards, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP})
-        logger.log_step(arena, {0: ACTION_ATTACK, 1: ACTION_UP}, rewards, info)
+        _, _, _, info = arena.step({0: ACTION_ATTACK, 1: ACTION_UP})
+        logger.log_step(arena, {0: ACTION_ATTACK, 1: ACTION_UP}, info)
 
     df = pd.read_csv(log_path, dtype=str, keep_default_na=False)
     row0 = df[df["agent_id"] == "0"].iloc[0]

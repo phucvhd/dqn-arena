@@ -42,7 +42,12 @@ import json
 from pathlib import Path
 from typing import IO, Any
 
-from environment.arena import Arena
+from environment.arena import (
+    Arena,
+    ACTION_EAT, ACTION_ATTACK, ACTION_PROPOSE,
+    _MOVE_DELTAS,
+)
+from environment.config import GameConfig
 
 
 _COLUMNS = [
@@ -53,6 +58,19 @@ _COLUMNS = [
     "rule_changed", "rule_change_detail",
     "attack_target", "received_attack_from",
 ]
+
+
+def _action_energy(action: int, config: GameConfig) -> float:
+    """Return the energy change a given action causes on the acting agent."""
+    if action in _MOVE_DELTAS:
+        return float(config.move_cost)
+    if action == ACTION_EAT:
+        return float(config.eat_reward)
+    if action == ACTION_ATTACK:
+        return float(config.attack_cost)
+    if action == ACTION_PROPOSE:
+        return float(config.propose_cost)
+    return 0.0
 
 
 class StepLogger:
@@ -75,13 +93,14 @@ class StepLogger:
         self,
         arena: Arena,
         actions: dict[int, int],
-        rewards: dict[int, float],
         info: dict[str, Any] | None = None,
     ) -> None:
         """Write one CSV row per agent for the current step.
 
         ``info`` is the dict returned by :meth:`Arena.step`. Attack columns
         are populated from ``info["attacks"]`` when present.
+        The ``reward`` column records the energy impact of the agent's action
+        (a config constant — e.g. eat_reward, move_cost, attack_cost).
         """
         if self._closed:
             raise RuntimeError("StepLogger is already closed.")
@@ -133,7 +152,7 @@ class StepLogger:
                 pos_x,
                 pos_y,
                 actions.get(agent_id, ""),
-                f"{rewards.get(agent_id, 0.0):.4f}",
+                f"{_action_energy(actions.get(agent_id, -1), arena.config):.4f}",
                 int(arena.alive[agent_id]),
                 agents_alive,
                 food_count,

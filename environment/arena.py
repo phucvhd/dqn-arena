@@ -134,9 +134,19 @@ class Arena:
         for y, x in chosen:
             self.food[y, x] = 1
 
+    def effective_tax(self) -> int:
+        """Survival tax at the current step, ramping up linearly over the round.
+
+        Keeps eating viable early but forces kill-seeking late game — pure
+        eating stops covering costs around step 500–750 depending on config.
+        """
+        cfg = self.config
+        ramp = int(self.step_count * cfg.tax_escalation_rate)
+        return max(cfg.tax_escalation_cap, cfg.survival_tax - ramp)
+
     def apply_tax(self) -> None:
-        """Deduct the survival tax from every alive agent."""
-        self.energies[self.alive] += self.config.survival_tax
+        """Deduct the (escalated) survival tax from every alive agent."""
+        self.energies[self.alive] += self.effective_tax()
 
     def check_elimination(self) -> list[int]:
         """Mark agents at or below the energy floor as dead.
@@ -211,7 +221,9 @@ class Arena:
             x / max(1, cfg.grid_width - 1),
             int(self.alive.sum()) / max(1, cfg.n_agents),
             self.step_count / max(1, cfg.max_steps),
-            abs(cfg.survival_tax) / 5.0,        # Arbiter max |-5|
+            # Effective (escalated) tax normalised by the cap magnitude so
+            # agents can directly observe late-game pressure in [0, 1].
+            abs(self.effective_tax()) / abs(cfg.tax_escalation_cap),
             cfg.food_spawn_rate / 0.2,           # Arbiter max 0.2
             abs(cfg.attack_damage) / 25.0,       # Arbiter max 25
             cfg.vision_size / 7.0,               # Arbiter max 7
@@ -264,7 +276,7 @@ class Arena:
         world_state: dict[str, Any] = {
             "agents_alive": int(self.alive.sum()),
             "food_count": int(self.food.sum()),
-            "survival_tax": cfg.survival_tax,
+            "survival_tax": self.effective_tax(),
             "food_spawn_rate": cfg.food_spawn_rate,
             "attack_damage": cfg.attack_damage,
             "vision_range": cfg.vision_size,

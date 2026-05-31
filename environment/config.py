@@ -42,6 +42,13 @@ class GameConfig:
     vision_size: int = 5                  # local view is vision_size x vision_size
     frame_stack: int = 4                  # temporal stack feeding the DQN
 
+    # Escalating survival tax -----------------------------------------
+    # Each step the effective tax grows by this amount (magnitude), so
+    # pure eating stops being viable late-game and agents must kill.
+    # effective_tax(t) = max(tax_escalation_cap, survival_tax - floor(t * rate))
+    tax_escalation_rate: float = 0.05      # extra cost per step
+    tax_escalation_cap: int = -10           # hard floor for effective tax
+
     # Round ---------------------------------------------------------------
     max_steps: int = 1000
 
