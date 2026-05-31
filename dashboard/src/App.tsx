@@ -14,6 +14,7 @@ import { EnergyChart } from './components/EnergyChart';
 import { SurvivalChart } from './components/SurvivalChart';
 import { ActionHistogram } from './components/ActionHistogram';
 import { GridReplay } from './components/GridReplay';
+import { TrainingPanel } from './components/TrainingPanel';
 import type { ParsedLog } from './types';
 
 import appStyles from './App.module.css';
@@ -90,6 +91,12 @@ export function App() {
           <div className={appStyles.replayWrap} style={{ animationDelay: '240ms' }}>
             <GridReplay log={log} />
           </div>
+
+          {log.trainingConfig && (
+            <div className={appStyles.row} style={{ animationDelay: '320ms' }}>
+              <TrainingPanel config={log.trainingConfig} />
+            </div>
+          )}
         </div>
 
         <footer className={appStyles.footer}>

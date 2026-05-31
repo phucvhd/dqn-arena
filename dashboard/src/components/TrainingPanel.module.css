@@ -1,0 +1,84 @@
+/* TrainingPanel — four groups of DQN hyperparameters laid out horizontally. */
+
+.groups {
+  display: flex;
+  gap: 0;
+  flex-wrap: wrap;
+  align-items: flex-start;
+}
+
+/* ---- group --------------------------------------------------------- */
+.group {
+  flex: 1 1 140px;
+  padding: 0 24px 0 0;
+  border-right: 1px dashed var(--divider);
+}
+
+.group:last-child {
+  border-right: none;
+  padding-right: 0;
+}
+
+.group:not(:first-child) {
+  padding-left: 24px;
+}
+
+/* ---- group heading ------------------------------------------------- */
+.groupHeading {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.22em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  margin-bottom: 14px;
+}
+
+/* ---- param cells --------------------------------------------------- */
+.cells {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.cell {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.cellLabel {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.14em;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+
+.cellValue {
+  font-family: var(--font-mono);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--text);
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+/* Responsive: stack groups vertically on narrow viewports */
+@media (max-width: 700px) {
+  .groups {
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .group {
+    border-right: none;
+    border-bottom: 1px dashed var(--divider);
+    padding: 0 0 20px 0 !important;
+  }
+
+  .group:last-child {
+    border-bottom: none;
+    padding-bottom: 0 !important;
+  }
+}

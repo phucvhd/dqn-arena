@@ -17,11 +17,27 @@ export interface WorldStep {
   food: number[];
 }
 
+export interface TrainingConfig {
+  learning_rate: number;
+  gamma: number;
+  batch_size: number;
+  buffer_capacity: number;
+  min_buffer: number;
+  target_update_interval: number;
+  epsilon_start: number;
+  epsilon_min: number;
+  epsilon_decay: number;
+}
+
 export interface WorldSidecar {
   round_id: string;
   grid_height: number;
   grid_width: number;
   steps: WorldStep[];
+  /** Populated by Trainer when step logs are enabled (Phase 3+). */
+  training_config?: TrainingConfig;
+  /** Rule proposal outcomes per step (Phase 4+). */
+  rule_events?: RuleEvent[];
 }
 
 export interface RawRow {
@@ -109,6 +125,8 @@ export interface ParsedLog {
   // --- World sidecar fields (populated when .world.json is available) -------
   /** Step → flat row-major food grid (0/1). Absent when no sidecar was loaded. */
   foodByStep?: Map<number, number[]>;
+  /** DQN training hyperparameters. Present when sidecar has training_config. */
+  trainingConfig?: TrainingConfig;
 }
 
 export interface ParseSuccess {

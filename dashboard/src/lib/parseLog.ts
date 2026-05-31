@@ -20,6 +20,7 @@ import type {
   ParsedLog,
   RawRow,
   RuleEvent,
+  TrainingConfig,
   WorldSidecar,
 } from '../types';
 import { N_ACTIONS } from './actionLabels';
@@ -286,18 +287,40 @@ export function parseWorldJson(text: string): WorldSidecar | null {
   }
 }
 
-/** Merge food grid data from a sidecar into an already-parsed CSV log. */
+/** Merge food grid data and optional training config from a sidecar into an already-parsed CSV log. */
 function mergeWorldData(log: ParsedLog, sidecar: WorldSidecar): ParsedLog {
   const foodByStep = new Map<number, number[]>();
   for (const s of sidecar.steps) {
     foodByStep.set(s.step, s.food);
   }
+
+  const trainingConfig = isValidTrainingConfig(sidecar.training_config)
+    ? sidecar.training_config
+    : undefined;
+
   return {
     ...log,
     foodByStep,
     gridHeight: sidecar.grid_height > 0 ? sidecar.grid_height : log.gridHeight,
     gridWidth:  sidecar.grid_width  > 0 ? sidecar.grid_width  : log.gridWidth,
+    ...(trainingConfig && { trainingConfig }),
   };
+}
+
+function isValidTrainingConfig(cfg: unknown): cfg is TrainingConfig {
+  if (typeof cfg !== 'object' || cfg === null) return false;
+  const c = cfg as Record<string, unknown>;
+  return (
+    typeof c.learning_rate         === 'number' &&
+    typeof c.gamma                 === 'number' &&
+    typeof c.batch_size            === 'number' &&
+    typeof c.buffer_capacity       === 'number' &&
+    typeof c.min_buffer            === 'number' &&
+    typeof c.target_update_interval === 'number' &&
+    typeof c.epsilon_start         === 'number' &&
+    typeof c.epsilon_min           === 'number' &&
+    typeof c.epsilon_decay         === 'number'
+  );
 }
 
 /**

@@ -38,6 +38,7 @@ Sidecar schema::
 from __future__ import annotations
 
 import csv
+import dataclasses
 import json
 from pathlib import Path
 from typing import IO, Any
@@ -76,10 +77,16 @@ def _action_energy(action: int, config: GameConfig) -> float:
 class StepLogger:
     """Append-only CSV writer — one row per agent per step, single file per round."""
 
-    def __init__(self, path: str | Path, round_id: str) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        round_id: str,
+        training_params: dict[str, Any] | None = None,
+    ) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._round_id = round_id
+        self._training_params = training_params
         self._file: IO[str] = self.path.open("w", newline="", encoding="utf-8")
         self._writer = csv.writer(self._file)
         self._writer.writerow(_COLUMNS)
@@ -87,6 +94,7 @@ class StepLogger:
         # Sidecar buffers — populated on first log_step call.
         self._grid_height: int | None = None
         self._grid_width: int | None = None
+        self._game_config_dict: dict[str, Any] | None = None
         self._world_steps: list[dict[str, Any]] = []
         self._rule_events: list[dict[str, Any]] = []
 
@@ -107,10 +115,11 @@ class StepLogger:
             raise RuntimeError("StepLogger is already closed.")
         step = arena.step_count
 
-        # Capture grid dimensions on first call.
+        # Capture grid dimensions and full game config on first call.
         if self._grid_height is None:
             self._grid_height = arena.config.grid_height
             self._grid_width = arena.config.grid_width
+            self._game_config_dict = dataclasses.asdict(arena.config)
 
         # Buffer per-step food grid (flat row-major 0/1 ints).
         self._world_steps.append({"step": step, "food": arena.food.flatten().tolist()})
@@ -186,6 +195,8 @@ class StepLogger:
                 "round_id": self._round_id,
                 "grid_height": self._grid_height,
                 "grid_width": self._grid_width,
+                "game_config": self._game_config_dict,
+                "training_config": self._training_params,
                 "steps": self._world_steps,
                 "rule_events": self._rule_events,
             }
