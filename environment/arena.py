@@ -57,8 +57,11 @@ CH_ENEMY = 1
 CH_WALL = 2
 N_CHANNELS = 3
 
-# Global vector length appended after the flattened spatial stack.
-GLOBAL_VEC_LEN = 5
+# Global vector length appended after the flattened spatial stack. Nine
+# scalars: agent energy, normalised (y, x), alive fraction, round progress,
+# plus four Arbiter-controlled config knobs (survival_tax, food_spawn_rate,
+# attack_damage, vision_size) so agents can observe rule changes directly.
+GLOBAL_VEC_LEN = 9
 
 
 def observation_size(config: GameConfig) -> int:
@@ -220,10 +223,14 @@ class Arena:
 
         global_vec = np.array([
             self.energies[agent_id] / max(1, cfg.start_energy),
-            y / max(1, h - 1),
-            x / max(1, w - 1),
+            y / max(1, cfg.grid_height - 1),
+            x / max(1, cfg.grid_width - 1),
             int(self.alive.sum()) / max(1, cfg.n_agents),
             self.step_count / max(1, cfg.max_steps),
+            abs(cfg.survival_tax) / 5.0,        # Arbiter max |-5|
+            cfg.food_spawn_rate / 0.2,           # Arbiter max 0.2
+            abs(cfg.attack_damage) / 25.0,       # Arbiter max 25
+            cfg.vision_size / 7.0,               # Arbiter max 7
         ], dtype=np.float32)
 
         return np.concatenate([spatial.flatten().astype(np.float32), global_vec])

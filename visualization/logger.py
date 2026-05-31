@@ -2,9 +2,13 @@
 
 Two files per round, sharing a base path:
 
-* ``round_<...>.csv`` — one row per agent per step:
-  ``[step, agent_id, action, energy, y, x, reward, alive]``. Pandas-loadable,
-  the canonical training log.
+* ``round_<...>.csv`` — one row per agent per step with 17 columns:
+  ``[round_id, step, agent_id, action, energy, y, x, reward, alive,
+  agents_alive, food_count, survival_tax, food_spawn_rate, attack_damage,
+  vision_range, rule_changed, rule_change_detail]``. Pandas-loadable, the
+  canonical training log. The four config columns let Phase 5/6 analysers
+  trace how Arbiter rule changes correlate with behavioural shifts without
+  cross-referencing the sidecar.
 * ``round_<...>.world.json`` — everything that doesn't fit the per-agent
   row shape: the GameConfig snapshot, static wall layout, food cells per
   step, and rule-proposal events. Lets the dashboard reconstruct the
@@ -25,7 +29,13 @@ import numpy as np
 from environment.arena import Arena
 
 
-_COLUMNS = ["step", "agent_id", "action", "energy", "y", "x", "reward", "alive"]
+_COLUMNS = [
+    "round_id", "step", "agent_id", "action",
+    "energy", "y", "x", "reward", "alive",
+    "agents_alive", "food_count",
+    "survival_tax", "food_spawn_rate", "attack_damage", "vision_range",
+    "rule_changed", "rule_change_detail",
+]
 _WORLD_SCHEMA_VERSION = 1
 
 
@@ -39,9 +49,16 @@ class StepLogger:
     via the ``info`` argument.
     """
 
-    def __init__(self, path: str | Path, *, write_world: bool = True) -> None:
+    def __init__(
+        self,
+        path: str | Path,
+        round_id: str,
+        *,
+        write_world: bool = True,
+    ) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        self._round_id = round_id
         self._file: IO[str] = self.path.open("w", newline="", encoding="utf-8")
         self._writer = csv.writer(self._file)
         self._writer.writerow(_COLUMNS)
@@ -77,6 +94,21 @@ class StepLogger:
         if self._closed:
             raise RuntimeError("StepLogger is already closed.")
         step = arena.step_count
+
+        # Per-step aggregates / config snapshot — identical across rows of
+        # the same step, but written per-row so the CSV is self-contained
+        # (no need to join against the world sidecar to plot rule changes).
+        agents_alive = int(arena.alive.sum())
+        food_count = int(arena.food.sum())
+        survival_tax = arena.config.survival_tax
+        food_spawn_rate = arena.config.food_spawn_rate
+        attack_damage = arena.config.attack_damage
+        vision_range = arena.config.vision_size
+        rule_changed = 1 if info and info.get("rule_proposals") else 0
+        rule_change_detail = (
+            json.dumps(info["rule_proposals"]) if rule_changed else ""
+        )
+
         for agent_id in range(arena.config.n_agents):
             if arena.alive[agent_id]:
                 y = int(arena.positions[agent_id, 0])
@@ -84,6 +116,7 @@ class StepLogger:
             else:
                 y, x = -1, -1
             self._writer.writerow([
+                self._round_id,
                 step,
                 agent_id,
                 actions.get(agent_id, ""),
@@ -92,6 +125,14 @@ class StepLogger:
                 x,
                 f"{rewards.get(agent_id, 0.0):.4f}",
                 int(arena.alive[agent_id]),
+                agents_alive,
+                food_count,
+                survival_tax,
+                f"{food_spawn_rate:.6f}",
+                attack_damage,
+                vision_range,
+                rule_changed,
+                rule_change_detail,
             ])
 
         if self._write_world:

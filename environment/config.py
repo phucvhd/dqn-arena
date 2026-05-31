@@ -27,7 +27,7 @@ class GameConfig:
     max_food_per_step: int = 3            # cap on newly spawned food each step
 
     # Agents --------------------------------------------------------------
-    n_agents: int = 6
+    n_agents: int = 4
     start_energy: int = 100
 
     # Energy economy (signed integers) ------------------------------------
