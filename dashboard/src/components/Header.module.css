@@ -122,20 +122,15 @@
   letter-spacing: 0.08em;
 }
 
-.worldBadge {
+.logCount {
   font-family: var(--font-mono);
   font-size: 9px;
   letter-spacing: 0.18em;
   padding: 2px 8px;
   border-radius: 999px;
   border: 1px solid var(--divider);
-  color: var(--text-muted);
-}
-
-.worldBadge[data-on="true"] {
-  color: var(--food);
-  border-color: rgba(127, 235, 109, 0.4);
-  background: rgba(127, 235, 109, 0.08);
+  color: var(--border);
+  background: rgba(255, 61, 90, 0.08);
 }
 
 .reset {

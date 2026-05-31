@@ -1,21 +1,39 @@
 """Round-log writer for Gu-Arena.
 
-Two files per round, sharing a base path:
+One CSV file per round with 19 columns (one row per agent per step):
 
-* ``round_<...>.csv`` — one row per agent per step with 17 columns:
-  ``[round_id, step, agent_id, action, energy, y, x, reward, alive,
-  agents_alive, food_count, survival_tax, food_spawn_rate, attack_damage,
-  vision_range, rule_changed, rule_change_detail]``. Pandas-loadable, the
-  canonical training log. The four config columns let Phase 5/6 analysers
-  trace how Arbiter rule changes correlate with behavioural shifts without
-  cross-referencing the sidecar.
-* ``round_<...>.world.json`` — everything that doesn't fit the per-agent
-  row shape: the GameConfig snapshot, static wall layout, food cells per
-  step, and rule-proposal events. Lets the dashboard reconstruct the
-  full grid state per step instead of just agent positions.
+    round_id, step, agent_id,
+    energy, pos_x, pos_y, action, reward, is_alive,
+    agents_alive, food_count,
+    survival_tax, food_spawn_rate, attack_damage, vision_range,
+    rule_changed, rule_change_detail,
+    attack_target, received_attack_from
 
-The JSON sidecar is opt-in via ``write_world=True`` (default). Tests that
-exercise only the CSV path can pass ``write_world=False`` to skip it.
+``attack_target`` is the comma-separated IDs of agents the row's agent hit
+this step (empty string when the agent did not attack or missed entirely).
+``received_attack_from`` is the comma-separated IDs of agents that hit the
+row's agent this step (empty string when not hit).
+
+Both columns are empty strings in most rows; parse with
+``str.split(",")`` when non-empty.
+
+A companion ``<stem>.world.json`` sidecar is written alongside the CSV on
+:meth:`StepLogger.close`. It stores the static wall grid once and the food
+grid for every step, enabling the dashboard to render food locations without
+bloating the per-agent CSV rows.
+
+Sidecar schema::
+
+    {
+      "round_id": "20260530_121357_000001",
+      "grid_height": 10,
+      "grid_width": 10,
+      "walls": [0, 0, 1, ...],        // flat row-major int8, static
+      "steps": [
+        {"step": 1, "food": [0, 1, ...]},  // flat row-major int8 per step
+        ...
+      ]
+    }
 """
 from __future__ import annotations
 
@@ -24,38 +42,41 @@ import json
 from pathlib import Path
 from typing import IO, Any
 
-import numpy as np
-
-from environment.arena import Arena
+from environment.arena import (
+    Arena,
+    ACTION_EAT, ACTION_ATTACK, ACTION_PROPOSE,
+    _MOVE_DELTAS,
+)
+from environment.config import GameConfig
 
 
 _COLUMNS = [
-    "round_id", "step", "agent_id", "action",
-    "energy", "y", "x", "reward", "alive",
+    "round_id", "step", "agent_id",
+    "energy", "pos_x", "pos_y", "action", "reward", "is_alive",
     "agents_alive", "food_count",
     "survival_tax", "food_spawn_rate", "attack_damage", "vision_range",
     "rule_changed", "rule_change_detail",
+    "attack_target", "received_attack_from",
 ]
-_WORLD_SCHEMA_VERSION = 1
+
+
+def _action_energy(action: int, config: GameConfig) -> float:
+    """Return the energy change a given action causes on the acting agent."""
+    if action in _MOVE_DELTAS:
+        return float(config.move_cost)
+    if action == ACTION_EAT:
+        return float(config.eat_reward)
+    if action == ACTION_ATTACK:
+        return float(config.attack_cost)
+    if action == ACTION_PROPOSE:
+        return float(config.propose_cost)
+    return 0.0
 
 
 class StepLogger:
-    """Append-only CSV writer with an optional ``.world.json`` sidecar.
+    """Append-only CSV writer — one row per agent per step, single file per round."""
 
-    Use as a context manager so both files are closed and flushed even if
-    a round bails early. The world sidecar captures walls **once** on the
-    first ``log_step`` call (they're static), food positions on every
-    call, and rule-proposal events whenever the caller passes them in
-    via the ``info`` argument.
-    """
-
-    def __init__(
-        self,
-        path: str | Path,
-        round_id: str,
-        *,
-        write_world: bool = True,
-    ) -> None:
+    def __init__(self, path: str | Path, round_id: str) -> None:
         self.path = Path(path)
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._round_id = round_id
@@ -63,67 +84,75 @@ class StepLogger:
         self._writer = csv.writer(self._file)
         self._writer.writerow(_COLUMNS)
         self._closed = False
-
-        self._write_world = write_world
-        self.world_path: Path | None = (
-            self.path.with_suffix(".world.json") if write_world else None
-        )
-        self._world: dict[str, Any] = {
-            "schema_version": _WORLD_SCHEMA_VERSION,
-            "config": None,
-            "walls": None,
-            "food_by_step": {},
-            "rule_events": [],
-            "attack_events": [],
-        }
-        self._world_initialised = False
+        # Sidecar buffers — populated on first log_step call.
+        self._grid_height: int | None = None
+        self._grid_width: int | None = None
+        self._world_steps: list[dict[str, Any]] = []
 
     def log_step(
         self,
         arena: Arena,
         actions: dict[int, int],
-        rewards: dict[int, float],
         info: dict[str, Any] | None = None,
     ) -> None:
-        """Write one CSV row per agent and (optionally) snapshot the world.
+        """Write one CSV row per agent for the current step.
 
-        ``info`` is the same dict returned by :meth:`Arena.step`. When the
-        sidecar is enabled, rule proposals + per-step food state are
-        recorded from this dict and the arena's current grids.
+        ``info`` is the dict returned by :meth:`Arena.step`. Attack columns
+        are populated from ``info["attacks"]`` when present.
+        The ``reward`` column records the energy impact of the agent's action
+        (a config constant — e.g. eat_reward, move_cost, attack_cost).
         """
         if self._closed:
             raise RuntimeError("StepLogger is already closed.")
         step = arena.step_count
 
-        # Per-step aggregates / config snapshot — identical across rows of
-        # the same step, but written per-row so the CSV is self-contained
-        # (no need to join against the world sidecar to plot rule changes).
-        agents_alive = int(arena.alive.sum())
-        food_count = int(arena.food.sum())
-        survival_tax = arena.config.survival_tax
-        food_spawn_rate = arena.config.food_spawn_rate
-        attack_damage = arena.config.attack_damage
-        vision_range = arena.config.vision_size
-        rule_changed = 1 if info and info.get("rule_proposals") else 0
-        rule_change_detail = (
-            json.dumps(info["rule_proposals"]) if rule_changed else ""
-        )
+        # Capture grid dimensions on first call.
+        if self._grid_height is None:
+            self._grid_height = arena.config.grid_height
+            self._grid_width = arena.config.grid_width
+
+        # Buffer per-step food grid (flat row-major 0/1 ints).
+        self._world_steps.append({"step": step, "food": arena.food.flatten().tolist()})
+
+        world_state = (info or {}).get("world_state") or {}
+        agents_alive = int(world_state.get("agents_alive", arena.alive.sum()))
+        food_count = int(world_state.get("food_count", arena.food.sum()))
+        survival_tax = world_state.get("survival_tax", arena.config.survival_tax)
+        food_spawn_rate = world_state.get("food_spawn_rate", arena.config.food_spawn_rate)
+        attack_damage = world_state.get("attack_damage", arena.config.attack_damage)
+        vision_range = world_state.get("vision_range", arena.config.vision_size)
+        rule_changed = 1 if world_state.get("rule_changed") else 0
+        rule_change_detail = world_state.get("rule_change_detail", "") or ""
+
+        # Build per-agent attack columns from info["attacks"].
+        # attack_map[attacker_id] = [victim_id, ...] (only agents actually hit)
+        # victim_map[victim_id]   = [attacker_id, ...]
+        attack_map: dict[int, list[int]] = {}
+        victim_map: dict[int, list[int]] = {}
+        for atk in (info or {}).get("attacks", []):
+            attacker = int(atk["attacker"])
+            hit_ids = [int(h["id"]) for h in atk.get("hits", [])]
+            if hit_ids:
+                attack_map[attacker] = hit_ids
+            for victim_id in hit_ids:
+                victim_map.setdefault(victim_id, []).append(attacker)
 
         for agent_id in range(arena.config.n_agents):
             if arena.alive[agent_id]:
-                y = int(arena.positions[agent_id, 0])
-                x = int(arena.positions[agent_id, 1])
+                pos_y = int(arena.positions[agent_id, 0])
+                pos_x = int(arena.positions[agent_id, 1])
             else:
-                y, x = -1, -1
+                pos_y, pos_x = -1, -1
+
             self._writer.writerow([
                 self._round_id,
                 step,
                 agent_id,
-                actions.get(agent_id, ""),
                 int(arena.energies[agent_id]),
-                y,
-                x,
-                f"{rewards.get(agent_id, 0.0):.4f}",
+                pos_x,
+                pos_y,
+                actions.get(agent_id, ""),
+                f"{_action_energy(actions.get(agent_id, -1), arena.config):.4f}",
                 int(arena.alive[agent_id]),
                 agents_alive,
                 food_count,
@@ -133,20 +162,23 @@ class StepLogger:
                 vision_range,
                 rule_changed,
                 rule_change_detail,
+                ",".join(str(v) for v in attack_map.get(agent_id, [])),
+                ",".join(str(a) for a in victim_map.get(agent_id, [])),
             ])
-
-        if self._write_world:
-            if not self._world_initialised:
-                self._capture_world_static(arena)
-            self._snapshot_world(arena, step, info)
 
     def close(self) -> None:
         if self._closed:
             return
         self._file.close()
-        if self._write_world and self._world_initialised and self.world_path is not None:
-            with self.world_path.open("w", encoding="utf-8") as handle:
-                json.dump(self._world, handle, separators=(",", ":"))
+        if self._grid_height is not None:
+            sidecar: dict[str, Any] = {
+                "round_id": self._round_id,
+                "grid_height": self._grid_height,
+                "grid_width": self._grid_width,
+                "steps": self._world_steps,
+            }
+            sidecar_path = self.path.with_suffix(".world.json")
+            sidecar_path.write_text(json.dumps(sidecar), encoding="utf-8")
         self._closed = True
 
     def __enter__(self) -> "StepLogger":
@@ -154,48 +186,3 @@ class StepLogger:
 
     def __exit__(self, *exc_info: object) -> None:
         self.close()
-
-    # ---------------------------------------------------------- internals
-    def _capture_world_static(self, arena: Arena) -> None:
-        cfg = arena.config
-        self._world["config"] = {
-            "grid_height": cfg.grid_height,
-            "grid_width": cfg.grid_width,
-            "n_agents": cfg.n_agents,
-            "seed": cfg.seed,
-            "start_energy": cfg.start_energy,
-            "vision_size": cfg.vision_size,
-            "max_steps": cfg.max_steps,
-            "food_spawn_rate": cfg.food_spawn_rate,
-            "propose_threshold": cfg.propose_threshold,
-        }
-        wall_ys, wall_xs = np.where(arena.walls == 1)
-        self._world["walls"] = [[int(y), int(x)] for y, x in zip(wall_ys, wall_xs)]
-        self._world_initialised = True
-
-    def _snapshot_world(
-        self,
-        arena: Arena,
-        step: int,
-        info: dict[str, Any] | None,
-    ) -> None:
-        food_ys, food_xs = np.where(arena.food == 1)
-        self._world["food_by_step"][str(step)] = [
-            [int(y), int(x)] for y, x in zip(food_ys, food_xs)
-        ]
-        if info is None:
-            return
-        for agent_id in info.get("rule_proposals", []) or []:
-            event = {
-                "step": step,
-                "agent_id": int(agent_id),
-                # Phase 4 will populate these once the Arbiter ships:
-                #   "proposal" = {"survival_tax": -3} etc.
-                #   "accepted" = True/False, "reason" = arbiter verdict.
-                "proposal": None,
-                "accepted": None,
-                "reason": None,
-            }
-            self._world["rule_events"].append(event)
-        for atk in info.get("attacks", []) or []:
-            self._world["attack_events"].append({"step": step, **atk})

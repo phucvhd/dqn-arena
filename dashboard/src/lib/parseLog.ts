@@ -1,41 +1,50 @@
 /**
  * File(s) → ParsedLog pipeline.
  *
- * Two entry points:
- * - {@link parseCsv} handles the canonical CSV log on its own.
- * - {@link parseFiles} accepts a `FileList` (drag-drop or `<input multiple>`)
- *   and pairs the CSV with an optional `.world.json` sidecar so the
- *   replay can render walls + food + rule events.
+ * Entry points:
+ * - {@link parseCsv}         parse a single CSV text string.
+ * - {@link parseWorldJson}   parse a world.json sidecar text.
+ * - {@link parseRoundFiles}  parse a mixed File[] (CSV + optional JSON sidecars),
+ *                            pairing them by round stem and grouping by round_id.
  *
- * The CSV emitted by `visualization/logger.py` has one row per agent per
- * step. We parse it into both row-oriented and indexed structures
- * (byStep / byAgent) so each chart can take the shape it prefers without
- * recomputing. Derived signals — alive curve, kills, action counts —
- * are computed here, in a single linear pass.
+ * Attack events and rule events are reconstructed from CSV columns.
+ * Food + wall grids are merged from the .world.json sidecar when present.
  */
 import Papa from 'papaparse';
 
 import type {
   AliveSample,
   AttackEvent,
+  AttackHit,
   ParseResult,
   ParsedLog,
   RawRow,
   RuleEvent,
-  WorldSnapshot,
+  WorldSidecar,
 } from '../types';
 import { N_ACTIONS } from './actionLabels';
 
-const REQUIRED_COLUMNS = [
+const REQUIRED_BASE_COLUMNS = [
   'step',
   'agent_id',
   'action',
   'energy',
-  'y',
-  'x',
   'reward',
-  'alive',
 ] as const;
+
+const REQUIRED_ALIAS_GROUPS: ReadonlyArray<readonly [string, string]> = [
+  ['pos_x', 'x'],
+  ['pos_y', 'y'],
+  ['is_alive', 'alive'],
+];
+
+function pickFirst(raw: Record<string, string | undefined>, keys: readonly string[]): string | undefined {
+  for (const k of keys) {
+    const v = raw[k];
+    if (v !== undefined) return v;
+  }
+  return undefined;
+}
 
 type RawCsvRow = Record<string, string | undefined>;
 
@@ -49,6 +58,12 @@ function toFloat(value: string | undefined): number {
   if (value === undefined || value === '') return Number.NaN;
   const n = parseFloat(value);
   return Number.isFinite(n) ? n : 0;
+}
+
+function parseIdList(value: string | undefined): number[] | undefined {
+  if (!value || value.trim() === '') return undefined;
+  const ids = value.split(',').map((s) => parseInt(s.trim(), 10)).filter((n) => Number.isFinite(n));
+  return ids.length > 0 ? ids : undefined;
 }
 
 export function parseCsv(text: string, filename: string): ParseResult {
@@ -65,17 +80,22 @@ export function parseCsv(text: string, filename: string): ParseResult {
   if (result.errors.length > 0) {
     return { ok: false, error: `CSV parse error: ${result.errors[0]!.message}` };
   }
+
   const cols = (result.meta.fields ?? []).map((c) => c.trim());
-  const missing = REQUIRED_COLUMNS.filter((c) => !cols.includes(c));
-  if (missing.length > 0) {
+  const missingBase = REQUIRED_BASE_COLUMNS.filter((c) => !cols.includes(c));
+  const missingAlias = REQUIRED_ALIAS_GROUPS.filter(
+    (group) => !group.some((alias) => cols.includes(alias)),
+  );
+  if (missingBase.length > 0 || missingAlias.length > 0) {
+    const missing = [
+      ...missingBase,
+      ...missingAlias.map((g) => `${g[0]} (or ${g[1]})`),
+    ];
     return {
       ok: false,
       error:
         `Missing column(s): ${missing.join(', ')}. ` +
-        'Expected columns: step, agent_id, action, energy, y, x, reward, alive ' +
-        '[optional: round_id, agents_alive, food_count, survival_tax, ' +
-        'food_spawn_rate, attack_damage, vision_range, rule_changed, ' +
-        'rule_change_detail].',
+        'Expected: step, agent_id, energy, pos_x, pos_y, action, reward, is_alive.',
     };
   }
 
@@ -84,33 +104,33 @@ export function parseCsv(text: string, filename: string): ParseResult {
     const step = toInt(raw.step);
     const agentId = toInt(raw.agent_id);
     if (!Number.isFinite(step) || !Number.isFinite(agentId)) continue;
-    const rawAction = raw.action;
-    const action =
-      rawAction === undefined || rawAction === '' ? null : toInt(rawAction);
 
-    // Optional Phase 2+ columns — only forwarded when present so consumers
-    // can distinguish "absent" from "zero".
-    const agentsAlive    = raw.agents_alive    !== undefined ? toInt(raw.agents_alive)     : undefined;
-    const foodCount      = raw.food_count      !== undefined ? toInt(raw.food_count)       : undefined;
-    const survivalTax    = raw.survival_tax    !== undefined ? toFloat(raw.survival_tax)   : undefined;
-    const foodSpawnRate  = raw.food_spawn_rate !== undefined ? toFloat(raw.food_spawn_rate): undefined;
-    const attackDamage   = raw.attack_damage   !== undefined ? toInt(raw.attack_damage)    : undefined;
-    const visionRange    = raw.vision_range    !== undefined ? toInt(raw.vision_range)     : undefined;
+    const rawAction = raw.action;
+    const action = rawAction === undefined || rawAction === '' ? null : toInt(rawAction);
+
+    const agentsAlive    = raw.agents_alive    !== undefined ? toInt(raw.agents_alive)      : undefined;
+    const foodCount      = raw.food_count      !== undefined ? toInt(raw.food_count)        : undefined;
+    const survivalTax    = raw.survival_tax    !== undefined ? toFloat(raw.survival_tax)    : undefined;
+    const foodSpawnRate  = raw.food_spawn_rate !== undefined ? toFloat(raw.food_spawn_rate) : undefined;
+    const attackDamage   = raw.attack_damage   !== undefined ? toInt(raw.attack_damage)     : undefined;
+    const visionRange    = raw.vision_range    !== undefined ? toInt(raw.vision_range)      : undefined;
     const ruleChanged    = raw.rule_changed    !== undefined ? toInt(raw.rule_changed) === 1 : undefined;
     const ruleChangeDetail =
       raw.rule_change_detail !== undefined && raw.rule_change_detail !== ''
         ? raw.rule_change_detail
         : undefined;
+    const attackTarget       = parseIdList(raw.attack_target);
+    const receivedAttackFrom = parseIdList(raw.received_attack_from);
 
     rows.push({
       step,
       agentId,
       action: action === null || Number.isNaN(action) ? null : action,
       energy: toInt(raw.energy),
-      y: toInt(raw.y),
-      x: toInt(raw.x),
+      y: toInt(pickFirst(raw, ['pos_y', 'y'])),
+      x: toInt(pickFirst(raw, ['pos_x', 'x'])),
       reward: toFloat(raw.reward),
-      alive: toInt(raw.alive) === 1,
+      alive: toInt(pickFirst(raw, ['is_alive', 'alive'])) === 1,
       ...(agentsAlive    !== undefined && { agentsAlive }),
       ...(foodCount      !== undefined && { foodCount }),
       ...(survivalTax    !== undefined && { survivalTax }),
@@ -119,6 +139,8 @@ export function parseCsv(text: string, filename: string): ParseResult {
       ...(visionRange    !== undefined && { visionRange }),
       ...(ruleChanged    !== undefined && { ruleChanged }),
       ...(ruleChangeDetail !== undefined && { ruleChangeDetail }),
+      ...(attackTarget       !== undefined && { attackTarget }),
+      ...(receivedAttackFrom !== undefined && { receivedAttackFrom }),
     });
   }
 
@@ -126,7 +148,7 @@ export function parseCsv(text: string, filename: string): ParseResult {
     return { ok: false, error: 'No data rows after parsing.' };
   }
 
-  const byStep = new Map<number, RawRow[]>();
+  const byStep  = new Map<number, RawRow[]>();
   const byAgent = new Map<number, RawRow[]>();
   const agentIdSet = new Set<number>();
   let maxStep = 0;
@@ -134,28 +156,30 @@ export function parseCsv(text: string, filename: string): ParseResult {
   let maxX = -1;
 
   for (const row of rows) {
-    if (!byStep.has(row.step)) byStep.set(row.step, []);
-    byStep.get(row.step)!.push(row);
+    if (!byStep.has(row.step))   byStep.set(row.step, []);
     if (!byAgent.has(row.agentId)) byAgent.set(row.agentId, []);
+    byStep.get(row.step)!.push(row);
     byAgent.get(row.agentId)!.push(row);
     agentIdSet.add(row.agentId);
-    if (row.step > maxStep) maxStep = row.step;
-    if (row.y > maxY) maxY = row.y;
-    if (row.x > maxX) maxX = row.x;
+    if (row.step  > maxStep) maxStep = row.step;
+    if (row.y     > maxY)    maxY    = row.y;
+    if (row.x     > maxX)    maxX    = row.x;
   }
 
   const agentIds = [...agentIdSet].sort((a, b) => a - b);
-  const steps = [...byStep.keys()].sort((a, b) => a - b);
+  const steps    = [...byStep.keys()].sort((a, b) => a - b);
 
   for (const list of byAgent.values()) {
     list.sort((a, b) => a.step - b.step);
   }
 
+  // Alive time-series.
   const aliveOverTime: AliveSample[] = steps.map((step) => ({
     step,
     alive: byStep.get(step)!.filter((r) => r.alive).length,
   }));
 
+  // Kill count from alive transitions.
   let totalKills = 0;
   for (const list of byAgent.values()) {
     for (let i = 1; i < list.length; i += 1) {
@@ -163,18 +187,63 @@ export function parseCsv(text: string, filename: string): ParseResult {
     }
   }
 
+  // Action histograms.
   const finalStepRows = byStep.get(maxStep) ?? [];
-  const finalAlive = finalStepRows.filter((r) => r.alive).map((r) => r.agentId);
+  const finalAlive    = finalStepRows.filter((r) => r.alive).map((r) => r.agentId);
 
   const actionCountsByAgent = new Map<number, number[]>();
   for (const id of agentIds) {
     actionCountsByAgent.set(id, new Array<number>(N_ACTIONS).fill(0));
   }
   for (const row of rows) {
-    if (row.action == null) continue;
-    if (row.action < 0 || row.action >= N_ACTIONS) continue;
+    if (row.action == null || row.action < 0 || row.action >= N_ACTIONS) continue;
     const counts = actionCountsByAgent.get(row.agentId);
     if (counts) counts[row.action] = (counts[row.action] ?? 0) + 1;
+  }
+
+  // Reconstruct attack events from attack_target column.
+  // For each attacking row, look up victim positions from same-step rows.
+  const attackEventsByStep = new Map<number, AttackEvent[]>();
+  for (const [step, stepRows] of byStep) {
+    const posById   = new Map<number, [number, number]>();
+    const aliveById = new Map<number, boolean>();
+    for (const r of stepRows) {
+      posById.set(r.agentId, [r.y, r.x]);
+      aliveById.set(r.agentId, r.alive);
+    }
+
+    const events: AttackEvent[] = [];
+    for (const r of stepRows) {
+      if (!r.attackTarget || r.attackTarget.length === 0) continue;
+      const hits: AttackHit[] = r.attackTarget.map((victimId) => ({
+        id:     victimId,
+        pos:    posById.get(victimId) ?? [-1, -1] as [number, number],
+        killed: !(aliveById.get(victimId) ?? true),
+      }));
+      events.push({
+        step,
+        attacker:     r.agentId,
+        attacker_pos: [r.y, r.x] as [number, number],
+        hits,
+      });
+    }
+    if (events.length > 0) attackEventsByStep.set(step, events);
+  }
+
+  // Reconstruct rule events from rule_changed column (deduplicated per step).
+  const ruleEventsByStep = new Map<number, RuleEvent[]>();
+  const ruleStepSeen     = new Set<number>();
+  for (const row of rows) {
+    if (!row.ruleChanged) continue;
+    if (ruleStepSeen.has(row.step)) continue;
+    ruleStepSeen.add(row.step);
+    ruleEventsByStep.set(row.step, [{
+      step:     row.step,
+      agent_id: row.agentId,
+      proposal: null,
+      accepted: null,
+      reason:   row.ruleChangeDetail ?? null,
+    }]);
   }
 
   const data: ParsedLog = {
@@ -185,90 +254,115 @@ export function parseCsv(text: string, filename: string): ParseResult {
     agentIds,
     maxStep,
     gridHeight: Math.max(1, maxY + 1),
-    gridWidth: Math.max(1, maxX + 1),
+    gridWidth:  Math.max(1, maxX + 1),
     finalAlive,
     totalKills,
     aliveOverTime,
     actionCountsByAgent,
+    attackEventsByStep,
+    ...(ruleEventsByStep.size > 0 && { ruleEventsByStep }),
   };
 
-  return { ok: true, data, filename, hasWorld: false };
-}
-
-/** Loose validation of the world JSON payload. */
-function isValidWorld(payload: unknown): payload is WorldSnapshot {
-  if (!payload || typeof payload !== 'object') return false;
-  const p = payload as Record<string, unknown>;
-  if (typeof p.schema_version !== 'number') return false;
-  if (!p.config || typeof p.config !== 'object') return false;
-  if (!Array.isArray(p.walls)) return false;
-  if (!p.food_by_step || typeof p.food_by_step !== 'object') return false;
-  if (!Array.isArray(p.rule_events)) return false;
-  return true;
-}
-
-function attachWorld(data: ParsedLog, world: WorldSnapshot): void {
-  // `attack_events` was added in a later schema bump — be tolerant of old
-  // sidecar files that pre-date it.
-  if (!Array.isArray(world.attack_events)) {
-    world.attack_events = [];
-  }
-  data.world = world;
-  data.gridHeight = world.config.grid_height;
-  data.gridWidth = world.config.grid_width;
-
-  const ruleByStep = new Map<number, RuleEvent[]>();
-  for (const event of world.rule_events) {
-    if (!ruleByStep.has(event.step)) ruleByStep.set(event.step, []);
-    ruleByStep.get(event.step)!.push(event);
-  }
-  data.ruleEventsByStep = ruleByStep;
-
-  const attackByStep = new Map<number, AttackEvent[]>();
-  for (const event of world.attack_events) {
-    if (!attackByStep.has(event.step)) attackByStep.set(event.step, []);
-    attackByStep.get(event.step)!.push(event);
-  }
-  data.attackEventsByStep = attackByStep;
+  return { ok: true, data, filename };
 }
 
 /**
- * Process drag-drop / file-picker input: looks for one `.csv` and an
- * optional `.world.json` sidecar, then returns the merged result.
+ * Parse a world.json sidecar text into a {@link WorldSidecar}.
+ * Returns null on malformed input (caller degrades gracefully).
  */
-export async function parseFiles(files: File[]): Promise<ParseResult> {
-  if (files.length === 0) {
-    return { ok: false, error: 'No file received.' };
-  }
-
-  const csvFile = files.find((f) => f.name.toLowerCase().endsWith('.csv'));
-  if (!csvFile) {
-    return {
-      ok: false,
-      error: 'No CSV file in the dropped set. Drop a round_*.csv (and optionally its .world.json).',
-    };
-  }
-
-  const csvText = await csvFile.text();
-  const csvResult = parseCsv(csvText, csvFile.name);
-  if (!csvResult.ok) return csvResult;
-
-  const worldFile = files.find((f) => f.name.toLowerCase().endsWith('.world.json'));
-  if (!worldFile) return csvResult;
-
+export function parseWorldJson(text: string): WorldSidecar | null {
   try {
-    const worldText = await worldFile.text();
-    const parsed: unknown = JSON.parse(worldText);
-    if (!isValidWorld(parsed)) {
-      return {
-        ok: false,
-        error: 'Sidecar JSON is not a recognised world snapshot (schema_version / config / walls / food_by_step / rule_events).',
-      };
+    const data = JSON.parse(text) as unknown;
+    if (
+      typeof data !== 'object' ||
+      data === null ||
+      !Array.isArray((data as WorldSidecar).steps)
+    ) {
+      return null;
     }
-    attachWorld(csvResult.data, parsed);
-    return { ...csvResult, hasWorld: true };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return { ok: false, error: `Failed to read world JSON: ${message}` };
+    return data as WorldSidecar;
+  } catch {
+    return null;
   }
+}
+
+/** Merge food grid data from a sidecar into an already-parsed CSV log. */
+function mergeWorldData(log: ParsedLog, sidecar: WorldSidecar): ParsedLog {
+  const foodByStep = new Map<number, number[]>();
+  for (const s of sidecar.steps) {
+    foodByStep.set(s.step, s.food);
+  }
+  return {
+    ...log,
+    foodByStep,
+    gridHeight: sidecar.grid_height > 0 ? sidecar.grid_height : log.gridHeight,
+    gridWidth:  sidecar.grid_width  > 0 ? sidecar.grid_width  : log.gridWidth,
+  };
+}
+
+/**
+ * Extract the round base stem from a filename for CSV/JSON pairing.
+ * - `round_20260530_000001.csv`        → `round_20260530_000001`
+ * - `round_20260530_000001.world.json` → `round_20260530_000001`
+ * Returns null for unrecognised filenames.
+ */
+function roundStem(filename: string): string | null {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith('.world.json')) return filename.slice(0, -'.world.json'.length);
+  if (lower.endsWith('.csv'))       return filename.slice(0, -'.csv'.length);
+  return null;
+}
+
+/**
+ * Parse a mixed File[] (CSV + optional .world.json sidecars).
+ *
+ * Files are paired by round stem (e.g. `round_20260530_121357_000001`).
+ * Each CSV is parsed independently; if a matching .world.json exists the food
+ * and wall data are merged into the resulting {@link ParsedLog}.
+ * Results are sorted by CSV filename (chronological for `round_YYYYMMDD_…`).
+ */
+export async function parseRoundFiles(files: File[]): Promise<ParseResult[]> {
+  const csvFiles  = new Map<string, File>();
+  const jsonFiles = new Map<string, File>();
+
+  for (const f of files) {
+    const stem = roundStem(f.name);
+    if (!stem) continue;
+    if (f.name.toLowerCase().endsWith('.csv'))        csvFiles.set(stem, f);
+    else if (f.name.toLowerCase().endsWith('.json'))  jsonFiles.set(stem, f);
+  }
+
+  if (csvFiles.size === 0) {
+    return [{ ok: false, error: 'No round_*.csv files found in the selection.' }];
+  }
+
+  const sortedStems = [...csvFiles.keys()].sort();
+
+  return Promise.all(
+    sortedStems.map(async (stem) => {
+      const csvFile  = csvFiles.get(stem)!;
+      const jsonFile = jsonFiles.get(stem);
+
+      const csvText  = await csvFile.text();
+      const result   = parseCsv(csvText, csvFile.name);
+      if (!result.ok) return result;
+
+      if (jsonFile) {
+        const jsonText = await jsonFile.text();
+        const sidecar  = parseWorldJson(jsonText);
+        if (sidecar) {
+          return { ...result, data: mergeWorldData(result.data, sidecar) };
+        }
+      }
+
+      return result;
+    }),
+  );
+}
+
+/**
+ * @deprecated Use {@link parseRoundFiles} — it handles both CSV and JSON sidecars.
+ */
+export async function parseCsvFiles(files: File[]): Promise<ParseResult[]> {
+  return parseRoundFiles(files);
 }

@@ -1,8 +1,8 @@
 .layout {
   display: grid;
-  grid-template-columns: 1fr 240px;
+  grid-template-columns: 1fr 260px;
   gap: 22px;
-  align-items: start;
+  align-items: stretch;
 }
 
 .viewport {
@@ -14,11 +14,10 @@
   padding: 18px;
   border: 1px solid var(--divider);
   position: relative;
-  min-height: 480px;
+  min-height: 560px;
 }
 
 .viewport::before, .viewport::after {
-  /* Corner brackets like a viewfinder. */
   content: "";
   position: absolute;
   width: 18px;
@@ -47,11 +46,14 @@
   height: auto;
 }
 
+/* ── Side panel ── */
+
 .side {
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 12px;
   min-width: 0;
+  overflow: hidden;
 }
 
 .sideHead {
@@ -69,16 +71,21 @@
   display: flex;
   flex-direction: column;
   gap: 6px;
-  max-height: 360px;
+  flex: 1 1 0;
+  min-height: 0;
   overflow-y: auto;
   padding-right: 2px;
 }
 
+/* ── Agent card ── */
+
 .agentRow {
   display: grid;
+  /* dot | id | energy */
   grid-template-columns: 14px 28px 1fr;
   align-items: center;
-  gap: 8px;
+  column-gap: 8px;
+  row-gap: 0;
   padding: 7px 10px;
   border: 1px solid var(--divider);
   border-radius: var(--radius-sm);
@@ -119,11 +126,14 @@
   color: var(--text);
 }
 
+/* Energy display */
 .agentMeta {
   color: var(--text-dim);
   font-size: 11px;
+  font-variant-numeric: tabular-nums;
 }
 
+/* Action glyph row */
 .agentAction {
   grid-column: 1 / -1;
   font-size: 10px;
@@ -132,6 +142,47 @@
   margin-top: 4px;
   text-transform: uppercase;
 }
+
+/* ── Step detail lines ── */
+
+.eatDetail {
+  grid-column: 1 / -1;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  padding: 4px 8px;
+  margin-top: 3px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--food);
+  background: rgba(39, 203, 139, 0.07);
+  color: var(--food);
+  text-transform: uppercase;
+}
+
+.eatDetail[data-miss="true"] {
+  border-color: var(--divider);
+  border-style: dashed;
+  background: transparent;
+  color: var(--text-muted);
+}
+
+.recvDetail {
+  grid-column: 1 / -1;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.07em;
+  padding: 4px 8px;
+  margin-top: 3px;
+  border-radius: var(--radius-sm);
+  border: 1px solid rgba(255, 61, 90, 0.50);
+  background: rgba(255, 61, 90, 0.07);
+  color: var(--border);
+  text-transform: uppercase;
+}
+
+/* ── Rule payload (propose action) ── */
 
 .rulePayload {
   grid-column: 1 / -1;
@@ -168,13 +219,10 @@
   background: var(--text-muted);
 }
 
-.ruleVerdict[data-ok="true"] {
-  background: var(--food);
-}
+.ruleVerdict[data-ok="true"]  { background: var(--food); }
+.ruleVerdict[data-ok="false"] { background: var(--border); }
 
-.ruleVerdict[data-ok="false"] {
-  background: var(--border);
-}
+/* ── Attack payload ── */
 
 .attackPayload {
   grid-column: 1 / -1;
@@ -239,6 +287,62 @@
   color: var(--panel-deep);
 }
 
+/* ── Active rules panel ── */
+
+.rulesSection {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 10px 12px;
+  background: var(--panel-deep);
+  border: 1px dashed var(--divider);
+  border-radius: var(--radius-sm);
+}
+
+.rulesSectionHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--border);
+  letter-spacing: var(--label-tracking);
+  text-transform: uppercase;
+  margin-bottom: 4px;
+}
+
+.ruleChangedBadge {
+  font-family: var(--font-display);
+  font-weight: 900;
+  font-size: 8px;
+  letter-spacing: 0.18em;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: var(--border);
+  color: var(--panel-deep);
+  animation: rule-flash 1.4s ease-in-out infinite;
+}
+
+.ruleItem {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+}
+
+.ruleKey {
+  color: var(--text-muted);
+  letter-spacing: 0.08em;
+}
+
+.ruleVal {
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ── Stats ── */
+
 .sideStats {
   margin-top: auto;
   display: flex;
@@ -264,6 +368,8 @@
   color: var(--text);
   font-variant-numeric: tabular-nums;
 }
+
+/* ── Card header ── */
 
 .headerStep {
   font-family: var(--font-display);
@@ -308,7 +414,8 @@
   50%      { box-shadow: 0 0 0 6px rgba(255, 61, 90, 0); }
 }
 
-/* Controls strip. */
+/* ── Controls ── */
+
 .controls {
   margin-top: 18px;
   display: grid;
@@ -331,9 +438,7 @@
   transition: filter 140ms ease;
 }
 
-.playBtn:hover {
-  filter: brightness(1.08);
-}
+.playBtn:hover { filter: brightness(1.08); }
 
 .speedGroup {
   display: flex;
@@ -371,9 +476,7 @@
   color: var(--panel-deep);
 }
 
-.speedBtn:hover:not([data-active="true"]) {
-  color: var(--text);
-}
+.speedBtn:hover:not([data-active="true"]) { color: var(--text); }
 
 .sliderWrap {
   position: relative;
@@ -388,7 +491,13 @@
   width: 100%;
   height: 6px;
   border-radius: 999px;
-  background: linear-gradient(90deg, var(--border) 0%, var(--border) var(--progress, 0%), var(--panel-deep) var(--progress, 0%), var(--panel-deep) 100%);
+  background: linear-gradient(
+    90deg,
+    var(--border) 0%,
+    var(--border) var(--progress, 0%),
+    var(--panel-deep) var(--progress, 0%),
+    var(--panel-deep) 100%
+  );
   position: relative;
   z-index: 1;
 }

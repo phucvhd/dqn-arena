@@ -28,8 +28,6 @@ def test_action_space_size():
 # ------------------------------------------------------------------- reset/init
 def test_reset_initialises_state(small_arena):
     cfg = small_arena.config
-    assert small_arena.walls.shape == (cfg.grid_height, cfg.grid_width)
-    assert small_arena.walls.dtype == np.int8
     assert small_arena.food.dtype == np.int8
     assert small_arena.energies.shape == (cfg.n_agents,)
     assert (small_arena.energies == cfg.start_energy).all()
@@ -44,7 +42,6 @@ def test_reset_returns_observations_for_every_alive_agent(small_arena):
 
 def test_grid_is_int8_for_memory():
     arena = Arena(GameConfig(seed=0))
-    assert arena.walls.dtype == np.int8
     assert arena.food.dtype == np.int8
 
 
@@ -87,17 +84,13 @@ def test_is_done_on_max_steps(small_arena):
     assert small_arena.is_done()
 
 
-def test_spawn_food_respects_walls_and_agents():
+def test_spawn_food_respects_agents():
     cfg = GameConfig(
         grid_height=6, grid_width=6, n_agents=2,
-        wall_density=0.0, food_spawn_rate=1.0,
-        max_food_per_step=999, seed=0,
+        food_spawn_rate=1.0, max_food_per_step=999, seed=0,
     )
     arena = Arena(cfg)
-    # Manually drop a wall and ensure food won't spawn on it or on an agent.
-    arena.walls[0, 0] = 1
     arena.spawn_food()
-    assert arena.food[0, 0] == 0
     for i in range(cfg.n_agents):
         y, x = arena.positions[i]
         assert arena.food[y, x] == 0
@@ -136,19 +129,9 @@ def test_step_returns_gym_tuple(small_arena):
     assert info["alive_count"] == small_arena.config.n_agents
 
 
-def test_move_blocked_by_wall_does_not_change_position():
-    cfg = GameConfig(grid_height=5, grid_width=5, n_agents=1,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
-    arena = Arena(cfg)
-    arena.positions[0] = (1, 1)
-    arena.walls[1, 2] = 1  # block ACTION_RIGHT
-    arena.step({0: ACTION_RIGHT})
-    assert (arena.positions[0] == (1, 1)).all()
-
-
 def test_move_off_grid_rejected():
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=1,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (0, 0)
     arena.step({0: ACTION_UP})
@@ -158,7 +141,7 @@ def test_move_off_grid_rejected():
 def test_move_blocked_by_stationary_agent():
     """Phase 2: a non-mover blocks the cell. (A mover leaving the cell does not — see following test.)"""
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (2, 2)
     arena.positions[1] = (2, 3)
@@ -170,7 +153,7 @@ def test_move_blocked_by_stationary_agent():
 def test_move_following_a_leaving_neighbour_is_allowed():
     """Phase 2: when the occupier is itself moving away, the follower may take the freed cell."""
     cfg = GameConfig(grid_height=3, grid_width=4, n_agents=2,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (1, 0)
     arena.positions[1] = (1, 1)
@@ -182,7 +165,7 @@ def test_move_following_a_leaving_neighbour_is_allowed():
 def test_move_conflict_higher_energy_wins():
     """Phase 2: when two agents target the same cell, the one with more energy wins."""
     cfg = GameConfig(grid_height=3, grid_width=3, n_agents=2,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (0, 1)  # wants (1, 1) via DOWN
     arena.positions[1] = (2, 1)  # wants (1, 1) via UP
@@ -196,7 +179,7 @@ def test_move_conflict_higher_energy_wins():
 def test_move_swap_pair_blocked():
     """Phase 2: A wants B's cell AND B wants A's cell -> both rejected."""
     cfg = GameConfig(grid_height=1, grid_width=4, n_agents=2,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (0, 0)
     arena.positions[1] = (0, 1)
@@ -207,7 +190,7 @@ def test_move_swap_pair_blocked():
 
 def test_step_emits_attack_outcome_with_hits_and_kill_flag():
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=3,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (2, 2)
     arena.positions[1] = (2, 3)  # adjacent, will survive
@@ -229,7 +212,7 @@ def test_step_emits_attack_outcome_with_hits_and_kill_flag():
 
 def test_step_emits_attack_miss_with_empty_hits():
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (0, 0)
     arena.positions[1] = (4, 4)
@@ -242,7 +225,7 @@ def test_step_emits_attack_miss_with_empty_hits():
 def test_attack_kills_two_enemies_in_one_swing():
     """Phase 2: a single attack hits every adjacent enemy; both kill bonuses are credited."""
     cfg = GameConfig(grid_height=3, grid_width=3, n_agents=3,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (1, 1)
     arena.positions[1] = (0, 0)  # diagonal -> within 8-neighbourhood
@@ -261,7 +244,7 @@ def test_attack_kills_two_enemies_in_one_swing():
 
 def test_eat_consumes_food_and_grants_energy():
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=1,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     y, x = int(arena.positions[0, 0]), int(arena.positions[0, 1])
     arena.food[y, x] = 1
@@ -274,7 +257,7 @@ def test_eat_consumes_food_and_grants_energy():
 
 def test_attack_damages_adjacent_enemy():
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (2, 2)
     arena.positions[1] = (2, 3)  # adjacent
@@ -285,7 +268,7 @@ def test_attack_damages_adjacent_enemy():
 
 def test_attack_miss_when_no_adjacent_enemy():
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (0, 0)
     arena.positions[1] = (4, 4)  # far away
@@ -297,7 +280,7 @@ def test_attack_miss_when_no_adjacent_enemy():
 
 def test_attack_kill_grants_bonus_and_marks_dead():
     cfg = GameConfig(grid_height=5, grid_width=5, n_agents=2,
-                     wall_density=0.0, food_spawn_rate=0.0, seed=0)
+                     food_spawn_rate=0.0, seed=0)
     arena = Arena(cfg)
     arena.positions[0] = (2, 2)
     arena.positions[1] = (2, 3)

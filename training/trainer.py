@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -28,6 +29,7 @@ import numpy as np
 from agents.dqn_agent import DQNAgent
 from environment.arena import Arena, observation_size
 from training.replay_buffer import ReplayBuffer
+from visualization.logger import StepLogger
 
 
 @dataclass
@@ -51,7 +53,24 @@ class TrainingConfig:
     checkpoint_interval: int = 0               # 0 = disabled
     checkpoint_dir: Path = field(default_factory=lambda: Path("checkpoints"))
     metrics_path: Path | None = None           # optional per-round CSV
+    step_log_dir: Path | None = None           # if set, write StepLogger CSVs here, one per round
+    step_log_mode: str = "full"                # "full" = every round; "quick" = first + last only
     seed: int | None = None
+
+    def __post_init__(self) -> None:
+        # Sampling a minibatch needs at least batch_size transitions, so the
+        # warmup gate must be >= batch_size. Catching this at construction
+        # time turns a confusing "ValueError on sample" mid-training into an
+        # immediate, actionable error.
+        #
+        # Note: ``buffer_capacity < min_buffer`` is intentionally allowed —
+        # setting ``min_buffer`` larger than the capacity is a legitimate
+        # "disable learning entirely" idiom used in tests.
+        if self.min_buffer < self.batch_size:
+            raise ValueError(
+                f"min_buffer ({self.min_buffer}) must be >= batch_size "
+                f"({self.batch_size})"
+            )
 
 
 @dataclass
@@ -113,17 +132,22 @@ class Trainer:
         results: list[RoundResult] = []
         try:
             for round_idx in range(1, n_rounds + 1):
-                result = self.run_round(round_idx)
+                result = self.run_round(round_idx, total_rounds=n_rounds)
                 results.append(result)
                 self._log_metrics(result)
                 if self._should_checkpoint(round_idx, n_rounds):
                     self.checkpoint(round_idx)
+                print(f"Round {round_idx} finished")
         finally:
             self._close_metrics()
         return results
 
-    def run_round(self, round_index: int) -> RoundResult:
-        """Run a single round and update each agent's parameters in-place."""
+    def run_round(self, round_index: int, total_rounds: int = 0) -> RoundResult:
+        """Run a single round and update each agent's parameters in-place.
+
+        ``total_rounds`` is passed by :meth:`train` so the quick-log mode can
+        identify the last round.  Default 0 means "unknown" — always log.
+        """
         cfg = self.config
         n_agents = self.arena.config.n_agents
 
@@ -133,54 +157,66 @@ class Trainer:
         losses: list[float] = []
         zero_state = np.zeros(self.obs_dim, dtype=np.float32)
 
-        while not self.arena.is_done():
-            # Snapshot observations the agents acted on — these are the s_t we
-            # store in the buffer; next_obs after step() becomes s_{t+1}.
-            prev_obs = observations
+        step_logger = (
+            self._open_step_log(round_index)
+            if self._should_log_round(round_index, total_rounds)
+            else None
+        )
+        try:
+            while not self.arena.is_done():
+                # Snapshot observations the agents acted on — these are the s_t we
+                # store in the buffer; next_obs after step() becomes s_{t+1}.
+                prev_obs = observations
 
-            actions: dict[int, int] = {}
-            for aid, agent in self.agents.items():
-                if not self.arena.alive[aid]:
-                    continue
-                obs_t = prev_obs.get(aid)
-                if obs_t is None:
-                    continue
-                agent.observe(obs_t)
-                actions[aid] = agent.act(obs_t)
+                actions: dict[int, int] = {}
+                for aid, agent in self.agents.items():
+                    if not self.arena.alive[aid]:
+                        continue
+                    obs_t = prev_obs.get(aid)
+                    if obs_t is None:
+                        continue
+                    agent.observe(obs_t)
+                    actions[aid] = agent.act(obs_t)
 
-            observations, rewards, dones, _info = self.arena.step(actions)
-            self.global_step += 1
+                observations, rewards, dones, info = self.arena.step(actions)
+                self.global_step += 1
 
-            for aid, action in actions.items():
-                reward = float(rewards.get(aid, 0.0))
-                done = bool(dones.get(aid, False))
-                next_state = observations.get(aid)
-                if next_state is None:
-                    # Agent died this step — buffer needs a same-shape next_state.
-                    next_state = zero_state
+                if step_logger is not None:
+                    step_logger.log_step(self.arena, actions, info)
 
-                state_t = prev_obs[aid]
-                self.buffers[aid].push(state_t, action, reward, next_state, done)
-                returns[aid] += reward
-                if not done:
-                    survived_steps[aid] += 1
+                for aid, action in actions.items():
+                    reward = float(rewards.get(aid, 0.0))
+                    done = bool(dones.get(aid, False))
+                    next_state = observations.get(aid)
+                    if next_state is None:
+                        # Agent died this step — buffer needs a same-shape next_state.
+                        next_state = zero_state
 
-                # Learn only if this agent's buffer has enough samples.
-                buf = self.buffers[aid]
-                if len(buf) >= cfg.min_buffer:
-                    batch = buf.sample(cfg.batch_size)
-                    loss = self.agents[aid].learn(batch)
-                    if loss is not None:
-                        losses.append(loss)
+                    state_t = prev_obs[aid]
+                    self.buffers[aid].push(state_t, action, reward, next_state, done)
+                    returns[aid] += reward
+                    if not done:
+                        survived_steps[aid] += 1
 
-            # One target sync covers every agent — keeps their target nets in
-            # sync with their respective policy nets at the same cadence.
-            if (
-                cfg.target_update_interval > 0
-                and self.global_step % cfg.target_update_interval == 0
-            ):
-                for agent in self.agents.values():
-                    agent.update_target()
+                    # Learn only if this agent's buffer has enough samples.
+                    buf = self.buffers[aid]
+                    if len(buf) >= cfg.min_buffer:
+                        batch = buf.sample(cfg.batch_size)
+                        loss = self.agents[aid].learn(batch)
+                        if loss is not None:
+                            losses.append(loss)
+
+                # One target sync covers every agent — keeps their target nets in
+                # sync with their respective policy nets at the same cadence.
+                if (
+                    cfg.target_update_interval > 0
+                    and self.global_step % cfg.target_update_interval == 0
+                ):
+                    for agent in self.agents.values():
+                        agent.update_target()
+        finally:
+            if step_logger is not None:
+                step_logger.close()
 
         for agent in self.agents.values():
             agent.decay_epsilon(cfg.epsilon_decay)
@@ -202,6 +238,34 @@ class Trainer:
             epsilon=epsilon,
         )
 
+    # ---------------------------------------------------------- step logging
+    def _should_log_round(self, round_index: int, total_rounds: int) -> bool:
+        """Return True if this round should produce a step-log CSV.
+
+        ``total_rounds == 0`` means the caller did not provide a total (e.g.
+        direct :meth:`run_round` call from tests) — treat as always-log.
+        """
+        if self.config.step_log_dir is None:
+            return False
+        if self.config.step_log_mode == "quick":
+            return total_rounds == 0 or round_index == 1 or round_index == total_rounds
+        return True  # "full" — every round
+
+    def _open_step_log(self, round_index: int) -> StepLogger | None:
+        """Open a per-round step CSV under ``step_log_dir`` if configured.
+
+        Filename format mirrors ``main.py``: ``round_<YYYYMMDD>_<HHMMSS>_<NNN>``.
+        ``NNN`` here is the trainer's round index, zero-padded so a 1k-round
+        run sorts naturally in the file browser.
+        """
+        if self.config.step_log_dir is None:
+            return None
+        out_dir = Path(self.config.step_log_dir)
+        out_dir.mkdir(parents=True, exist_ok=True)
+        timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
+        round_id = f"round_{timestamp}_{round_index:06d}"
+        return StepLogger(out_dir / f"{round_id}.csv", round_id)
+
     # -------------------------------------------------------- checkpointing
     def checkpoint(self, round_index: int) -> Path:
         """Save every agent under ``checkpoint_dir/round_<NNNNNN>/agent_<i>.pt``."""
@@ -212,10 +276,14 @@ class Trainer:
         return out_dir
 
     def _should_checkpoint(self, round_index: int, n_rounds: int) -> bool:
+        # Final round always saves so a long training run never ends empty-
+        # handed — even if the user forgot to pass --checkpoint-interval.
+        if round_index == n_rounds:
+            return True
         interval = self.config.checkpoint_interval
         if interval <= 0:
             return False
-        return round_index % interval == 0 or round_index == n_rounds
+        return round_index % interval == 0
 
     # ----------------------------------------------------------- metrics CSV
     def _open_metrics(self, path: Path) -> None:

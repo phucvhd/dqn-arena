@@ -2,24 +2,20 @@
 
 Usage::
 
-    uv run python train.py --rounds 50
-    uv run python train.py --rounds 5000 --grid 20 --agents 4 \\
-        --metrics logs/training_metrics.csv \\
-        --checkpoint-interval 500 --checkpoint-dir checkpoints/run01
+    uv run python train.py                          # uses application.yaml
+    uv run python train.py --config my_run.yaml     # override config file
 
-The script wires together :class:`environment.arena.Arena`,
-:class:`agents.dqn_agent.DQNAgent` instances (one per arena agent), and
-:class:`training.trainer.Trainer`. It does not start the pygame renderer —
-that path remains owned by ``main.py``.
-
-By default no per-round CSV is written; pass ``--metrics`` to enable it.
-Checkpointing is opt-in via ``--checkpoint-interval > 0``.
+All parameters live in the YAML config file (default: ``application.yaml``).
+Edit that file to change hyperparameters — no CLI flags needed.
 """
 from __future__ import annotations
 
 import argparse
 import time
 from pathlib import Path
+from typing import Any
+
+import yaml
 
 from agents.dqn_agent import DQNAgent
 from environment.arena import Arena, observation_size
@@ -27,96 +23,191 @@ from environment.config import GameConfig
 from training.trainer import Trainer, TrainingConfig
 
 
-def _parse_args() -> argparse.Namespace:
-    p = argparse.ArgumentParser(description="Gu-Arena DQN training")
-    p.add_argument("--rounds", type=int, default=50, help="Number of rounds to train")
-    p.add_argument("--agents", type=int, default=4, help="Number of agents in the arena")
-    p.add_argument("--grid", type=int, default=20, help="Grid side (height = width)")
-    p.add_argument("--max-steps", type=int, default=1000, help="Max steps per round")
-    p.add_argument("--seed", type=int, default=42, help="RNG seed")
+# ---------------------------------------------------------------------------
+# YAML loading
+# ---------------------------------------------------------------------------
 
-    p.add_argument("--lr", type=float, default=1e-4)
-    p.add_argument("--gamma", type=float, default=0.99)
-    p.add_argument("--batch-size", type=int, default=64)
-    p.add_argument("--buffer", type=int, default=50_000, help="Replay buffer capacity")
-    p.add_argument("--min-buffer", type=int, default=1_000,
-                   help="Transitions required before learning starts")
-    p.add_argument("--target-update", type=int, default=500,
-                   help="Hard-copy target net every N global arena steps")
-    p.add_argument("--epsilon-start", type=float, default=1.0)
-    p.add_argument("--epsilon-min", type=float, default=0.05)
-    p.add_argument("--epsilon-decay", type=float, default=0.995)
-
-    p.add_argument("--metrics", type=Path, default=None,
-                   help="Optional per-round metrics CSV (logs/training_metrics.csv)")
-    p.add_argument("--checkpoint-interval", type=int, default=0,
-                   help="Save every N rounds (0 = disabled). Final round always saved if > 0.")
-    p.add_argument("--checkpoint-dir", type=Path, default=Path("checkpoints"))
-    return p.parse_args()
+def _load_yaml(path: Path) -> dict[str, Any]:
+    with path.open() as fh:
+        data = yaml.safe_load(fh)
+    return data or {}
 
 
-def _build_arena(args: argparse.Namespace) -> Arena:
-    game_config = GameConfig(
-        grid_height=args.grid,
-        grid_width=args.grid,
-        n_agents=args.agents,
-        max_steps=args.max_steps,
-        seed=args.seed,
+def _deep_merge(base: dict[str, Any], override: dict[str, Any]) -> dict[str, Any]:
+    """Recursively merge override into base; override wins on conflicts."""
+    result = dict(base)
+    for key, val in override.items():
+        if key in result and isinstance(result[key], dict) and isinstance(val, dict):
+            result[key] = _deep_merge(result[key], val)
+        else:
+            result[key] = val
+    return result
+
+
+_BASE_CONFIG = Path("application.yaml")
+
+
+def _build_game_config(cfg: dict[str, Any]) -> GameConfig:
+    g = cfg.get("game", {})
+    return GameConfig(
+        grid_height=g.get("grid_height", 20),
+        grid_width=g.get("grid_width", 20),
+        food_spawn_rate=g.get("food_spawn_rate", 0.03),
+        max_food_per_step=g.get("max_food_per_step", 3),
+        n_agents=g.get("n_agents", 4),
+        start_energy=g.get("start_energy", 100),
+        survival_tax=g.get("survival_tax", -1),
+        tax_escalation_rate=g.get("tax_escalation_rate", 0.05),
+        tax_escalation_cap=g.get("tax_escalation_cap", -10),
+        move_cost=g.get("move_cost", -1),
+        attack_cost=g.get("attack_cost", -5),
+        attack_damage=g.get("attack_damage", -15),
+        eat_reward=g.get("eat_reward", 10),
+        kill_bonus=g.get("kill_bonus", 20),
+        energy_floor=g.get("energy_floor", 0),
+        vision_size=g.get("vision_size", 5),
+        frame_stack=g.get("frame_stack", 4),
+        max_steps=g.get("max_steps", 1000),
+        propose_threshold=g.get("propose_threshold", 150),
+        propose_cost=g.get("propose_cost", -3),
+        reward_survive=g.get("reward_survive", 1.0),
+        reward_eat=g.get("reward_eat", 5.0),
+        reward_kill=g.get("reward_kill", 10.0),
+        reward_rule_change=g.get("reward_rule_change", 3.0),
+        reward_die=g.get("reward_die", -10.0),
+        reward_attack_miss=g.get("reward_attack_miss", -2.0),
+        reward_invalid=g.get("reward_invalid", -0.5),
+        cell_size=g.get("cell_size", 28),
+        render_fps=g.get("render_fps", 10),
+        panel_width=g.get("panel_width", 340),
+        header_height=g.get("header_height", 64),
+        footer_height=g.get("footer_height", 110),
+        margin=g.get("margin", 18),
+        seed=g.get("seed", None),
     )
+
+
+def _build_training_config(cfg: dict[str, Any]) -> TrainingConfig:
+    t = cfg.get("training", {})
+    metrics = t.get("metrics_path")
+    step_log = t.get("step_log_dir")
+    return TrainingConfig(
+        learning_rate=t.get("learning_rate", 1e-4),
+        gamma=t.get("gamma", 0.99),
+        batch_size=t.get("batch_size", 64),
+        buffer_capacity=t.get("buffer_capacity", 50_000),
+        min_buffer=t.get("min_buffer", 1_000),
+        target_update_interval=t.get("target_update_interval", 500),
+        epsilon_start=t.get("epsilon_start", 1.0),
+        epsilon_min=t.get("epsilon_min", 0.05),
+        epsilon_decay=t.get("epsilon_decay", 0.995),
+        checkpoint_interval=t.get("checkpoint_interval", 0),
+        checkpoint_dir=Path(t.get("checkpoint_dir", "checkpoints")),
+        metrics_path=Path(metrics) if metrics else None,
+        step_log_dir=Path(step_log) if step_log else None,
+        step_log_mode=t.get("step_log_mode", "full"),
+        seed=t.get("seed", None),
+    )
+
+
+# ---------------------------------------------------------------------------
+# Agent / Arena construction
+# ---------------------------------------------------------------------------
+
+def _build_arena(game_config: GameConfig) -> Arena:
     return Arena(game_config)
 
 
-def _build_agents(arena: Arena, args: argparse.Namespace) -> dict[int, DQNAgent]:
+def _build_agents(arena: Arena, training_cfg: TrainingConfig) -> dict[int, DQNAgent]:
     obs_dim = observation_size(arena.config)
+    seed = training_cfg.seed
     return {
         aid: DQNAgent(
             agent_id=aid,
             observation_dim=obs_dim,
             n_actions=7,
-            learning_rate=args.lr,
-            gamma=args.gamma,
-            epsilon_start=args.epsilon_start,
-            epsilon_min=args.epsilon_min,
-            seed=args.seed + aid,
+            learning_rate=training_cfg.learning_rate,
+            gamma=training_cfg.gamma,
+            epsilon_start=training_cfg.epsilon_start,
+            epsilon_min=training_cfg.epsilon_min,
+            seed=(seed + aid) if seed is not None else None,
         )
         for aid in range(arena.config.n_agents)
     }
 
 
-def _build_training_config(args: argparse.Namespace) -> TrainingConfig:
-    return TrainingConfig(
-        learning_rate=args.lr,
-        gamma=args.gamma,
-        batch_size=args.batch_size,
-        buffer_capacity=args.buffer,
-        min_buffer=args.min_buffer,
-        target_update_interval=args.target_update,
-        epsilon_start=args.epsilon_start,
-        epsilon_min=args.epsilon_min,
-        epsilon_decay=args.epsilon_decay,
-        checkpoint_interval=args.checkpoint_interval,
-        checkpoint_dir=args.checkpoint_dir,
-        metrics_path=args.metrics,
-        seed=args.seed,
-    )
+def _resume_agents(
+    agents: dict[int, DQNAgent],
+    resume_dir: Path,
+    reset_epsilon: bool,
+    epsilon_start: float,
+) -> None:
+    """Load each agent from ``<resume_dir>/agent_<i>.pt``."""
+    if not resume_dir.is_dir():
+        raise FileNotFoundError(f"resume dir does not exist: {resume_dir}")
+    print(f">>> Resuming from {resume_dir}")
+    for aid, agent in agents.items():
+        ckpt_path = resume_dir / f"agent_{aid}.pt"
+        if not ckpt_path.is_file():
+            raise FileNotFoundError(f"missing checkpoint for agent {aid}: {ckpt_path}")
+        agent.load(ckpt_path)
+        if reset_epsilon:
+            agent.epsilon = epsilon_start
+        print(f"    agent_{aid}: epsilon={agent.epsilon:.4f}")
 
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
 
 def main() -> None:
-    args = _parse_args()
-    arena = _build_arena(args)
-    agents = _build_agents(arena, args)
-    trainer = Trainer(arena, agents, _build_training_config(args))
+    parser = argparse.ArgumentParser(description="Gu-Arena DQN training")
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=Path("application.yaml"),
+        help="Path to YAML config file (default: application.yaml)",
+    )
+    args = parser.parse_args()
+
+    if not args.config.is_file():
+        raise FileNotFoundError(f"Config file not found: {args.config}")
+
+    cfg = _load_yaml(_BASE_CONFIG) if _BASE_CONFIG.is_file() else {}
+    if args.config != _BASE_CONFIG:
+        cfg = _deep_merge(cfg, _load_yaml(args.config))
+    run_cfg = cfg.get("run", {})
+
+    game_config = _build_game_config(cfg)
+    training_config = _build_training_config(cfg)
+
+    n_rounds: int = run_cfg.get("rounds", 50)
+    resume_path: str | None = run_cfg.get("resume")
+    reset_epsilon: bool = bool(run_cfg.get("reset_epsilon", False))
+
+    arena = _build_arena(game_config)
+    agents = _build_agents(arena, training_config)
+
+    if resume_path is not None:
+        _resume_agents(
+            agents,
+            Path(resume_path),
+            reset_epsilon,
+            training_config.epsilon_start,
+        )
+
+    trainer = Trainer(arena, agents, training_config)
 
     device = agents[0].device
     print(
-        f"--- Training start --- rounds={args.rounds} agents={args.agents} "
-        f"grid={args.grid}x{args.grid} obs_dim={trainer.obs_dim} device={device}"
+        f"--- Training start --- config={args.config} rounds={n_rounds} "
+        f"agents={game_config.n_agents} grid={game_config.grid_height}x{game_config.grid_width} "
+        f"obs_dim={trainer.obs_dim} device={device}"
     )
     start = time.perf_counter()
-    results = trainer.train(args.rounds)
+    results = trainer.train(n_rounds)
     elapsed = time.perf_counter() - start
 
-    # Brief stdout summary — full per-round detail lives in the metrics CSV.
     winners = [r.winner for r in results]
     decisive = sum(1 for w in winners if w >= 0)
     avg_steps = sum(r.steps for r in results) / max(1, len(results))
@@ -129,6 +220,15 @@ def main() -> None:
         f"decisive_rounds={decisive}/{len(results)} avg_steps={avg_steps:.1f} "
         f"final_epsilon={last_eps:.4f}"
     )
+    final_dir = training_config.checkpoint_dir / f"round_{n_rounds:06d}"
+    print(f"final_checkpoint={final_dir}  ({game_config.n_agents} agents)")
+    if training_config.metrics_path is not None:
+        print(f"metrics_csv={training_config.metrics_path}")
+    if training_config.step_log_dir is not None:
+        mode = training_config.step_log_mode
+        logged = 2 if (mode == "quick" and n_rounds > 2) else len(results)
+        label = "first + last" if mode == "quick" else f"{logged} rounds"
+        print(f"step_logs_dir={training_config.step_log_dir}  ({label} logged, mode={mode})")
 
 
 if __name__ == "__main__":

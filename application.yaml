@@ -1,0 +1,98 @@
+# Gu-Arena — centralised configuration
+# All fields mirror the dataclass defaults. Override per-run by passing
+# --config application.yaml (once a YAML loader is wired into train.py / main.py).
+
+# ---------------------------------------------------------------------------
+# Game environment  (maps to GameConfig in environment/config.py)
+# ---------------------------------------------------------------------------
+game:
+  # World
+  grid_height: 20
+  grid_width: 20
+  food_spawn_rate: 0.03       # per eligible cell, per step
+  max_food_per_step: 3        # cap on newly spawned food each step
+
+  # Agents
+  n_agents: 4
+  start_energy: 100
+
+  # Energy economy (negative = cost, positive = gain)
+  survival_tax: -1
+  move_cost: -1
+  attack_cost: -5
+  attack_damage: -15          # applied to the victim
+  eat_reward: 5              # energy gained from eating food
+  kill_bonus: 20              # loot from a felled enemy
+  energy_floor: 0             # energy <= floor => DEAD
+
+  # Vision / observation
+  vision_size: 5              # local view is vision_size x vision_size
+  frame_stack: 4              # temporal stack feeding the DQN
+
+  # Round
+  max_steps: 1000
+
+  # Rule proposal (Phase 4)
+  propose_threshold: 150      # min energy to submit a proposal
+  propose_cost: -3
+
+  # Reward shaping
+  reward_survive: 1.0
+  reward_eat: 5.0
+  reward_kill: 10.0
+  reward_rule_change: 3.0
+  reward_die: -10.0
+  reward_attack_miss: -2.0
+  reward_invalid: -0.5
+
+  # Rendering (main.py / renderer.py)
+  cell_size: 28
+  render_fps: 10
+  panel_width: 340
+  header_height: 64
+  footer_height: 110
+  margin: 18
+
+  # RNG (null = non-deterministic)
+  seed: 42
+
+# ---------------------------------------------------------------------------
+# DQN training  (maps to TrainingConfig in training/trainer.py)
+# ---------------------------------------------------------------------------
+training:
+  # Optimiser
+  learning_rate: 1.0e-4
+  gamma: 0.99
+
+  # Minibatch / replay buffer
+  batch_size: 64
+  buffer_capacity: 50000
+  min_buffer: 1000            # transitions required before learning starts
+
+  # Target network
+  target_update_interval: 500 # global arena steps between hard copies
+
+  # Epsilon-greedy exploration
+  epsilon_start: 1.0
+  epsilon_min: 0.05
+  epsilon_decay: 0.995        # multiplicative factor applied once per round
+
+  # Checkpointing (0 = disabled; final round always saved)
+  checkpoint_interval: 0
+  checkpoint_dir: checkpoints
+
+  # Output paths (null = disabled)
+  metrics_path: null          # e.g. logs/training_metrics.csv
+  step_log_dir: null          # e.g. logs/steps  (one CSV per round)
+  step_log_mode: quick        # "full" = every round · "quick" = first + last only
+
+  # RNG (null = non-deterministic)
+  seed: 42
+
+# ---------------------------------------------------------------------------
+# Training run  (maps to CLI args in train.py)
+# ---------------------------------------------------------------------------
+run:
+  rounds: 50
+  resume: null                # path to checkpoint dir to resume from
+  reset_epsilon: false        # if true, override saved epsilon with epsilon_start

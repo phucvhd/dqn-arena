@@ -11,15 +11,13 @@ from environment.config import GameConfig
 def small_config() -> GameConfig:
     """A tiny, deterministic config — fast to step, easy to reason about.
 
-    Walls and food are disabled so individual mechanics can be exercised
-    without interference; tests that need food or walls flip those flags
-    locally.
+    Food is disabled so individual mechanics can be exercised without
+    interference; tests that need food enable it locally.
     """
     return GameConfig(
         grid_height=8,
         grid_width=8,
         n_agents=3,
-        wall_density=0.0,
         food_spawn_rate=0.0,
         seed=42,
     )

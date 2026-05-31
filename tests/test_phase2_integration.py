@@ -22,7 +22,6 @@ def combat_run(tmp_path_factory):
     combat dominates — and a CSV log we can read back."""
     cfg = GameConfig(
         grid_height=8, grid_width=8, n_agents=4,
-        wall_density=0.0, food_spawn_rate=0.01, max_food_per_step=1,
         seed=7, max_steps=500,
     )
     arena = Arena(cfg)
@@ -57,7 +56,7 @@ def combat_run(tmp_path_factory):
                         attack_targets_before[j] = int(arena.energies[j])
 
             observations, rewards, _, info = arena.step(actions)
-            logger.log_step(arena, actions, rewards)
+            logger.log_step(arena, actions)
 
             total_kills += len(info["kills"])
             for j, e_before in attack_targets_before.items():
@@ -92,11 +91,12 @@ def test_log_is_pandas_loadable(combat_run):
     cfg = combat_run["cfg"]
     arena = combat_run["arena"]
     assert list(df.columns) == [
-        "round_id", "step", "agent_id", "action",
-        "energy", "y", "x", "reward", "alive",
+        "round_id", "step", "agent_id",
+        "energy", "pos_x", "pos_y", "action", "reward", "is_alive",
         "agents_alive", "food_count",
         "survival_tax", "food_spawn_rate", "attack_damage", "vision_range",
         "rule_changed", "rule_change_detail",
+        "attack_target", "received_attack_from",
     ]
     # n_agents rows per step, for every step we ran.
     assert len(df) == cfg.n_agents * arena.step_count

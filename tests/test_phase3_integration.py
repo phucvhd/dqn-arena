@@ -25,7 +25,6 @@ from training.trainer import Trainer, TrainingConfig
 def integration_run(tmp_path: Path):
     cfg = GameConfig(
         grid_height=8, grid_width=8, n_agents=3,
-        wall_density=0.0, food_spawn_rate=0.05,
         max_steps=80, seed=17,
     )
     arena = Arena(cfg)
@@ -49,6 +48,7 @@ def integration_run(tmp_path: Path):
         target_update_interval=30,
         epsilon_decay=0.8,
         metrics_path=metrics_path,
+        checkpoint_dir=tmp_path / "ckpt",
     )
     trainer = Trainer(arena, agents, train_cfg)
     results = trainer.train(n_rounds=10)
@@ -105,3 +105,48 @@ def test_epsilon_decreased_over_training(integration_run):
     for agent in integration_run["agents"].values():
         assert agent.epsilon <= 0.15
         assert agent.epsilon >= agent.epsilon_min
+
+
+def test_resume_picks_up_saved_weights(tmp_path: Path):
+    """Train -> save -> load into fresh agents -> resumed weights must match."""
+    cfg = GameConfig(
+        grid_height=6, grid_width=6, n_agents=3,
+        max_steps=40, seed=23,
+    )
+    arena = Arena(cfg)
+    obs_dim = observation_size(arena.config)
+    agents = {
+        aid: DQNAgent(agent_id=aid, observation_dim=obs_dim, device="cpu", seed=aid)
+        for aid in range(cfg.n_agents)
+    }
+    ckpt_dir = tmp_path / "ckpt"
+    train_cfg = TrainingConfig(
+        buffer_capacity=1_000,
+        min_buffer=32,
+        batch_size=16,
+        target_update_interval=20,
+        checkpoint_interval=0,            # only final round saves
+        checkpoint_dir=ckpt_dir,
+    )
+    Trainer(arena, agents, train_cfg).train(n_rounds=3)
+
+    final_dir = ckpt_dir / "round_000003"
+    assert final_dir.is_dir()
+    saved_weights = {
+        aid: [p.detach().clone() for p in agent.policy_net.parameters()]
+        for aid, agent in agents.items()
+    }
+    saved_epsilons = {aid: agent.epsilon for aid, agent in agents.items()}
+
+    # Build a *fresh* set of agents with different seeds — weights will be
+    # different at init. After load() they must match the saved ones bit-
+    # for-bit, proving the resume flow is lossless.
+    fresh_agents = {
+        aid: DQNAgent(agent_id=aid, observation_dim=obs_dim, device="cpu", seed=aid + 999)
+        for aid in range(cfg.n_agents)
+    }
+    for aid, agent in fresh_agents.items():
+        agent.load(final_dir / f"agent_{aid}.pt")
+        for p_saved, p_fresh in zip(saved_weights[aid], agent.policy_net.parameters()):
+            assert torch.equal(p_saved, p_fresh)
+        assert agent.epsilon == pytest.approx(saved_epsilons[aid])

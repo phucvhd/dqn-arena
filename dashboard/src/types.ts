@@ -1,12 +1,28 @@
 /**
  * Shared type vocabulary for the log viewer.
  *
- * Every component consumes some slice of {@link ParsedLog}; the parser
- * (`lib/parseLog.ts`) is the single place that turns raw CSV rows into
- * these structures. The optional {@link WorldSnapshot} arrives via the
- * companion `.world.json` sidecar that `visualization/logger.py`
- * writes alongside the CSV.
+ * Attack events and rule events are reconstructed directly from the CSV
+ * (columns attack_target / received_attack_from / rule_changed).
+ * Food + wall grids come from the optional .world.json sidecar; when absent
+ * the dashboard degrades gracefully (food dots are hidden, walls not shown).
  */
+
+// ---------------------------------------------------------------------------
+// World sidecar (round_*.world.json)
+// ---------------------------------------------------------------------------
+
+export interface WorldStep {
+  step: number;
+  /** Flat row-major 0/1 array of length grid_height * grid_width. */
+  food: number[];
+}
+
+export interface WorldSidecar {
+  round_id: string;
+  grid_height: number;
+  grid_width: number;
+  steps: WorldStep[];
+}
 
 export interface RawRow {
   step: number;
@@ -20,7 +36,7 @@ export interface RawRow {
   x: number;
   reward: number;
   alive: boolean;
-  // Phase 2+ columns. All optional — old 8-column CSVs still parse.
+  // Phase 2+ columns — optional for backward-compat with old 8-column CSVs.
   agentsAlive?: number;
   foodCount?: number;
   survivalTax?: number;
@@ -29,6 +45,9 @@ export interface RawRow {
   visionRange?: number;
   ruleChanged?: boolean;
   ruleChangeDetail?: string | null;
+  // Attack columns (Phase 3+ schema).
+  attackTarget?: number[];         // agents this agent hit this step
+  receivedAttackFrom?: number[];   // agents that hit this agent this step
 }
 
 export interface AliveSample {
@@ -36,22 +55,10 @@ export interface AliveSample {
   alive: number;
 }
 
-export interface WorldConfig {
-  grid_height: number;
-  grid_width: number;
-  n_agents: number;
-  seed: number | null;
-  start_energy: number;
-  vision_size: number;
-  max_steps: number;
-  food_spawn_rate: number;
-  propose_threshold: number;
-}
-
 export interface RuleEvent {
   step: number;
   agent_id: number;
-  /** Populated once the Phase 4 Arbiter is wired (e.g. `{survival_tax: -3}`). */
+  /** Populated once the Phase 4 Arbiter is wired. */
   proposal: Record<string, number> | null;
   accepted: boolean | null;
   reason: string | null;
@@ -72,19 +79,6 @@ export interface AttackEvent {
   hits: AttackHit[];
 }
 
-/** Per-step world snapshot read from the `.world.json` sidecar. */
-export interface WorldSnapshot {
-  schema_version: number;
-  config: WorldConfig;
-  /** Static across the round — captured once at first step. */
-  walls: [number, number][];
-  /** Step-id (string) → list of (y, x) food cells. */
-  food_by_step: Record<string, [number, number][]>;
-  rule_events: RuleEvent[];
-  /** Per-attack outcome. One entry per ATTACK action committed. */
-  attack_events: AttackEvent[];
-}
-
 export interface ParsedLog {
   rows: RawRow[];
   /** All rows for a given step, grouped. */
@@ -94,9 +88,8 @@ export interface ParsedLog {
   steps: number[];
   agentIds: number[];
   maxStep: number;
-  /** Inferred from world JSON if present, else max(y) + 1 from CSV. */
+  /** Inferred from max(y/x) + 1 across all rows, or from world.json when present. */
   gridHeight: number;
-  /** Inferred similarly. */
   gridWidth: number;
   /** Agents alive at the final step. */
   finalAlive: number[];
@@ -106,23 +99,22 @@ export interface ParsedLog {
   aliveOverTime: AliveSample[];
   /**
    * Action counts per agent across the whole round. Each value is a
-   * length-7 array indexed by action id (0..6). NULL actions skipped.
+   * length-7 array indexed by action id (0..6).
    */
   actionCountsByAgent: Map<number, number[]>;
-  /** Optional richer world state loaded from the sidecar JSON. */
-  world?: WorldSnapshot;
-  /** Step → list of rule events that fired at that step, for fast lookup. */
+  /** Step → attack events, reconstructed from CSV columns. */
+  attackEventsByStep: Map<number, AttackEvent[]>;
+  /** Step → rule events, reconstructed from rule_changed column. */
   ruleEventsByStep?: Map<number, RuleEvent[]>;
-  /** Step → list of attack events at that step, for fast lookup. */
-  attackEventsByStep?: Map<number, AttackEvent[]>;
+  // --- World sidecar fields (populated when .world.json is available) -------
+  /** Step → flat row-major food grid (0/1). Absent when no sidecar was loaded. */
+  foodByStep?: Map<number, number[]>;
 }
 
 export interface ParseSuccess {
   ok: true;
   data: ParsedLog;
   filename: string;
-  /** True iff a `.world.json` sidecar was also loaded. */
-  hasWorld: boolean;
 }
 
 export interface ParseFailure {
