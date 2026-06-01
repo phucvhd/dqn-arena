@@ -18,14 +18,14 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ROUNDS="500"
+ROUNDS="5000"
 AGENTS="${AGENTS:-4}"
-GRID="${GRID:-20}"
+GRID="${GRID:-10}"
 MAX_STEPS="${MAX_STEPS:-1000}"
 SEED="${SEED:-42}"
-RUN_TAG="run07"
+RUN_TAG="run10"
 CKPT_INTERVAL="${CKPT_INTERVAL:-500}"
-RESUME="${RESUME:-}"
+RESUME="checkpoints/run10/round_005000"
 
 CKPT_DIR="checkpoints/${RUN_TAG}"
 METRICS_PATH="logs/training_metrics_${RUN_TAG}.csv"
