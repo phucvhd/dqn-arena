@@ -18,7 +18,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-ROUNDS="10000"
+ROUNDS="5000"
 AGENTS="${AGENTS:-4}"
 GRID="${GRID:-10}"
 MAX_STEPS="${MAX_STEPS:-1000}"
