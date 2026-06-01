@@ -34,6 +34,8 @@ export interface WorldSidecar {
   grid_height: number;
   grid_width: number;
   steps: WorldStep[];
+  /** Full GameConfig snapshot captured at round start. */
+  game_config?: Record<string, unknown>;
   /** Populated by Trainer when step logs are enabled (Phase 3+). */
   training_config?: TrainingConfig;
   /** Rule proposal outcomes per step (Phase 4+). */
@@ -131,6 +133,8 @@ export interface ParsedLog {
   foodByStep?: Map<number, number[]>;
   /** DQN training hyperparameters. Present when sidecar has training_config. */
   trainingConfig?: TrainingConfig;
+  /** Minimum energy required to submit a rule proposal. Defaults to 150. */
+  proposeThreshold: number;
 }
 
 export interface ParseSuccess {

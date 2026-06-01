@@ -262,6 +262,7 @@ export function parseCsv(text: string, filename: string): ParseResult {
     aliveOverTime,
     actionCountsByAgent,
     attackEventsByStep,
+    proposeThreshold: 150,
     ...(ruleEventsByStep.size > 0 && { ruleEventsByStep }),
   };
 
@@ -318,12 +319,19 @@ function mergeWorldData(log: ParsedLog, sidecar: WorldSidecar): ParsedLog {
     ? sidecar.training_config
     : undefined;
 
+  const rawThreshold = sidecar.game_config?.propose_threshold;
+  const proposeThreshold =
+    typeof rawThreshold === 'number' && rawThreshold > 0
+      ? rawThreshold
+      : log.proposeThreshold;
+
   return {
     ...log,
     foodByStep,
     gridHeight: sidecar.grid_height > 0 ? sidecar.grid_height : log.gridHeight,
     gridWidth:  sidecar.grid_width  > 0 ? sidecar.grid_width  : log.gridWidth,
     ruleEventsByStep,
+    proposeThreshold,
     ...(trainingConfig && { trainingConfig }),
   };
 }

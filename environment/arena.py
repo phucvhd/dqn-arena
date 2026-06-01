@@ -278,10 +278,15 @@ class Arena:
             f"{param} → {new_val}"
             for _, param, new_val in events.rule_approved
         )
+        # survival_tax stores the BASE config value (Arbiter-controlled), not
+        # effective_tax() which folds in the escalation ramp. Using the base
+        # value keeps world_state consistent with rule_change_detail — after
+        # "survival_tax → -3" is accepted, the column immediately shows -3.
+        # The escalation ramp is a derived quantity: effective = base - ramp.
         world_state: dict[str, Any] = {
             "agents_alive": int(self.alive.sum()),
             "food_count": int(self.food.sum()),
-            "survival_tax": self.effective_tax(),
+            "survival_tax": cfg.survival_tax,
             "food_spawn_rate": cfg.food_spawn_rate,
             "attack_damage": cfg.attack_damage,
             "vision_range": cfg.vision_size,

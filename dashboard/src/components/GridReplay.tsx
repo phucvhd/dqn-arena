@@ -432,9 +432,9 @@ export function GridReplay({ log }: GridReplayProps) {
                         /* valid propose but no payload (no sidecar loaded) */
                         <span className={styles.ruleParamLine}>RULE PROPOSED</span>
                       ) : (
-                        /* invalid: energy < propose_threshold (150) */
+                        /* invalid: energy < propose_threshold */
                         <span className={styles.ruleParamLine}>
-                          PROPOSE · INVALID  ·  E &lt; 150
+                          PROPOSE · INVALID  ·  E &lt; {log.proposeThreshold}
                         </span>
                       )}
                       {proposalForAgent?.accepted != null && (
