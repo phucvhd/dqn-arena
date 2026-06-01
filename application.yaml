@@ -18,10 +18,12 @@ game:
 
   # Energy economy (negative = cost, positive = gain)
   survival_tax: -1
+  tax_escalation_rate: 0.05   # extra cost added per step (survival_tax grows over time)
+  tax_escalation_cap: -10     # hard floor for the escalated tax
   move_cost: -1
   attack_cost: -5
   attack_damage: -15          # applied to the victim
-  eat_reward: 5              # energy gained from eating food
+  eat_reward: 10              # energy gained from eating food
   kill_bonus: 20              # loot from a felled enemy
   energy_floor: 0             # energy <= floor => DEAD
 

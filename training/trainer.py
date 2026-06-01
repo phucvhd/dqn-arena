@@ -264,7 +264,19 @@ class Trainer:
         out_dir.mkdir(parents=True, exist_ok=True)
         timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
         round_id = f"round_{timestamp}_{round_index:06d}"
-        return StepLogger(out_dir / f"{round_id}.csv", round_id)
+        cfg = self.config
+        training_params = {
+            "learning_rate": cfg.learning_rate,
+            "gamma": cfg.gamma,
+            "batch_size": cfg.batch_size,
+            "buffer_capacity": cfg.buffer_capacity,
+            "min_buffer": cfg.min_buffer,
+            "target_update_interval": cfg.target_update_interval,
+            "epsilon_start": cfg.epsilon_start,
+            "epsilon_min": cfg.epsilon_min,
+            "epsilon_decay": cfg.epsilon_decay,
+        }
+        return StepLogger(out_dir / f"{round_id}.csv", round_id, training_params=training_params)
 
     # -------------------------------------------------------- checkpointing
     def checkpoint(self, round_index: int) -> Path:

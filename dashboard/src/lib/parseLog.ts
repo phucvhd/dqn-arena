@@ -20,6 +20,8 @@ import type {
   ParsedLog,
   RawRow,
   RuleEvent,
+  RuleProposal,
+  TrainingConfig,
   WorldSidecar,
 } from '../types';
 import { N_ACTIONS } from './actionLabels';
@@ -260,6 +262,7 @@ export function parseCsv(text: string, filename: string): ParseResult {
     aliveOverTime,
     actionCountsByAgent,
     attackEventsByStep,
+    proposeThreshold: 150,
     ...(ruleEventsByStep.size > 0 && { ruleEventsByStep }),
   };
 
@@ -286,18 +289,75 @@ export function parseWorldJson(text: string): WorldSidecar | null {
   }
 }
 
-/** Merge food grid data from a sidecar into an already-parsed CSV log. */
+/** Merge food grid data, rule events, and optional training config from a sidecar. */
 function mergeWorldData(log: ParsedLog, sidecar: WorldSidecar): ParsedLog {
   const foodByStep = new Map<number, number[]>();
   for (const s of sidecar.steps) {
     foodByStep.set(s.step, s.food);
   }
+
+  // Override the CSV-reconstructed ruleEventsByStep (proposal: null, accepted-only)
+  // with richer sidecar data that includes ALL proposals + proposal payload + verdict.
+  let ruleEventsByStep = log.ruleEventsByStep;
+  if (Array.isArray(sidecar.rule_events) && sidecar.rule_events.length > 0) {
+    const richMap = new Map<number, RuleEvent[]>();
+    for (const re of sidecar.rule_events) {
+      const s = re.step;
+      if (!richMap.has(s)) richMap.set(s, []);
+      richMap.get(s)!.push({
+        step:     re.step,
+        agent_id: re.agent_id,
+        proposal: isRuleProposal(re.proposal) ? re.proposal : null,
+        accepted: typeof re.accepted === 'boolean' ? re.accepted : null,
+        reason:   typeof re.reason   === 'string'  ? re.reason  : null,
+      });
+    }
+    if (richMap.size > 0) ruleEventsByStep = richMap;
+  }
+
+  const trainingConfig = isValidTrainingConfig(sidecar.training_config)
+    ? sidecar.training_config
+    : undefined;
+
+  const rawThreshold = sidecar.game_config?.propose_threshold;
+  const proposeThreshold =
+    typeof rawThreshold === 'number' && rawThreshold > 0
+      ? rawThreshold
+      : log.proposeThreshold;
+
   return {
     ...log,
     foodByStep,
     gridHeight: sidecar.grid_height > 0 ? sidecar.grid_height : log.gridHeight,
     gridWidth:  sidecar.grid_width  > 0 ? sidecar.grid_width  : log.gridWidth,
+    ruleEventsByStep,
+    proposeThreshold,
+    ...(trainingConfig && { trainingConfig }),
   };
+}
+
+function isRuleProposal(v: unknown): v is RuleProposal {
+  return (
+    typeof v === 'object' && v !== null &&
+    typeof (v as RuleProposal).parameter === 'string' &&
+    typeof (v as RuleProposal).new_value  === 'number'
+  );
+}
+
+function isValidTrainingConfig(cfg: unknown): cfg is TrainingConfig {
+  if (typeof cfg !== 'object' || cfg === null) return false;
+  const c = cfg as Record<string, unknown>;
+  return (
+    typeof c.learning_rate         === 'number' &&
+    typeof c.gamma                 === 'number' &&
+    typeof c.batch_size            === 'number' &&
+    typeof c.buffer_capacity       === 'number' &&
+    typeof c.min_buffer            === 'number' &&
+    typeof c.target_update_interval === 'number' &&
+    typeof c.epsilon_start         === 'number' &&
+    typeof c.epsilon_min           === 'number' &&
+    typeof c.epsilon_decay         === 'number'
+  );
 }
 
 /**

@@ -20,10 +20,10 @@ cd "$(dirname "$0")/.."
 
 ROUNDS="500"
 AGENTS="${AGENTS:-4}"
-GRID="${GRID:-10}"
+GRID="${GRID:-20}"
 MAX_STEPS="${MAX_STEPS:-1000}"
 SEED="${SEED:-42}"
-RUN_TAG="run06"
+RUN_TAG="run07"
 CKPT_INTERVAL="${CKPT_INTERVAL:-500}"
 RESUME="${RESUME:-}"
 

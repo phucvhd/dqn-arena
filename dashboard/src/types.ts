@@ -17,11 +17,29 @@ export interface WorldStep {
   food: number[];
 }
 
+export interface TrainingConfig {
+  learning_rate: number;
+  gamma: number;
+  batch_size: number;
+  buffer_capacity: number;
+  min_buffer: number;
+  target_update_interval: number;
+  epsilon_start: number;
+  epsilon_min: number;
+  epsilon_decay: number;
+}
+
 export interface WorldSidecar {
   round_id: string;
   grid_height: number;
   grid_width: number;
   steps: WorldStep[];
+  /** Full GameConfig snapshot captured at round start. */
+  game_config?: Record<string, unknown>;
+  /** Populated by Trainer when step logs are enabled (Phase 3+). */
+  training_config?: TrainingConfig;
+  /** Rule proposal outcomes per step (Phase 4+). */
+  rule_events?: RuleEvent[];
 }
 
 export interface RawRow {
@@ -55,11 +73,15 @@ export interface AliveSample {
   alive: number;
 }
 
+export interface RuleProposal {
+  parameter: string;   // e.g. "survival_tax"
+  new_value: number;   // the proposed value
+}
+
 export interface RuleEvent {
   step: number;
   agent_id: number;
-  /** Populated once the Phase 4 Arbiter is wired. */
-  proposal: Record<string, number> | null;
+  proposal: RuleProposal | null;
   accepted: boolean | null;
   reason: string | null;
 }
@@ -109,6 +131,10 @@ export interface ParsedLog {
   // --- World sidecar fields (populated when .world.json is available) -------
   /** Step → flat row-major food grid (0/1). Absent when no sidecar was loaded. */
   foodByStep?: Map<number, number[]>;
+  /** DQN training hyperparameters. Present when sidecar has training_config. */
+  trainingConfig?: TrainingConfig;
+  /** Minimum energy required to submit a rule proposal. Defaults to 150. */
+  proposeThreshold: number;
 }
 
 export interface ParseSuccess {

@@ -28,8 +28,9 @@ from typing import Any
 
 import numpy as np
 
+from environment.arbiter import Arbiter, RuleProposal
 from environment.config import GameConfig
-from environment.events import AttackHit, AttackOutcome, StepEvents
+from environment.events import AttackHit, AttackOutcome, RuleOutcome, StepEvents
 from training.reward import compute_rewards
 
 
@@ -87,6 +88,7 @@ class Arena:
         self.alive: np.ndarray = np.zeros(config.n_agents, dtype=bool)
         self._frame_history: dict[int, list[np.ndarray]] = {}
         self.step_count: int = 0
+        self.arbiter: Arbiter = Arbiter()
 
         self.reset()
 
@@ -270,18 +272,26 @@ class Arena:
         dones: dict[int, bool] = {i: bool(not self.alive[i]) for i in range(cfg.n_agents)}
         dones["__all__"] = self.is_done()
 
-        # World-state snapshot for the logger / dashboard. Phase 2 leaves
-        # rule_changed=False and rule_change_detail="" because the Arbiter is
-        # not wired yet; Phase 4 populates them once a proposal is accepted.
+        # World-state snapshot for the logger / dashboard.
+        rule_changed = len(events.rule_approved) > 0
+        rule_change_detail = "; ".join(
+            f"{param} → {new_val}"
+            for _, param, new_val in events.rule_approved
+        )
+        # survival_tax stores the BASE config value (Arbiter-controlled), not
+        # effective_tax() which folds in the escalation ramp. Using the base
+        # value keeps world_state consistent with rule_change_detail — after
+        # "survival_tax → -3" is accepted, the column immediately shows -3.
+        # The escalation ramp is a derived quantity: effective = base - ramp.
         world_state: dict[str, Any] = {
             "agents_alive": int(self.alive.sum()),
             "food_count": int(self.food.sum()),
-            "survival_tax": self.effective_tax(),
+            "survival_tax": cfg.survival_tax,
             "food_spawn_rate": cfg.food_spawn_rate,
             "attack_damage": cfg.attack_damage,
             "vision_range": cfg.vision_size,
-            "rule_changed": False,
-            "rule_change_detail": "",
+            "rule_changed": rule_changed,
+            "rule_change_detail": rule_change_detail,
         }
 
         info: dict[str, Any] = {
@@ -291,6 +301,15 @@ class Arena:
             "kills": list(events.kills),
             "deaths": list(events.died),
             "rule_proposals": list(events.rule_proposed),
+            "rule_events": [
+                {
+                    "agent_id": ro.agent_id,
+                    "proposal": {"parameter": ro.parameter, "new_value": ro.new_value},
+                    "accepted": ro.accepted,
+                    "reason": ro.reason,
+                }
+                for ro in events.rule_outcomes
+            ],
             "world_state": world_state,
             "attacks": [
                 {
@@ -435,18 +454,62 @@ class Arena:
             self.energies[agent_id] += cfg.move_cost
 
     def _resolve_proposals(self, actions: dict[int, int], events: StepEvents) -> None:
-        """Charge propose_cost if the agent meets the energy threshold.
+        """Charge propose_cost, generate a proposal, and validate it through the Arbiter.
 
-        Phase 4 will route the proposal through :mod:`environment.arbiter`.
-        Until then we only log intent; ``rule_proposed`` does **not** trigger
-        a reward (parity with Phase 1).
+        Agents that meet the energy threshold get a :class:`RuleProposal` generated
+        by the arena's RNG (a random ±-delta on one of the three safe parameters).
+        The Arbiter validates bounds and no-ops.  Accepted proposals are applied to
+        the live config immediately so subsequent steps see the updated values.
+        Both accepted and rejected outcomes are recorded in ``events.rule_outcomes``
+        for the sidecar logger; only accepted ones go into ``events.rule_approved``
+        for reward shaping.
         """
         cfg = self.config
         for agent_id, action in actions.items():
             if not self.alive[agent_id] or action != ACTION_PROPOSE:
                 continue
-            if self.energies[agent_id] >= cfg.propose_threshold:
-                self.energies[agent_id] += cfg.propose_cost
-                events.rule_proposed.append(agent_id)
-            else:
+            if self.energies[agent_id] < cfg.propose_threshold:
                 events.invalid_action.append(agent_id)
+                continue
+
+            self.energies[agent_id] += cfg.propose_cost
+            events.rule_proposed.append(agent_id)
+
+            proposal = self._generate_proposal()
+            result = self.arbiter.validate(cfg, proposal)
+
+            if result.accepted:
+                self.arbiter.apply(cfg, proposal)
+                events.rule_approved.append((agent_id, proposal.parameter, proposal.new_value))
+
+            events.rule_outcomes.append(
+                RuleOutcome(
+                    agent_id=agent_id,
+                    parameter=proposal.parameter,
+                    new_value=proposal.new_value,
+                    accepted=result.accepted,
+                    reason=result.reason,
+                )
+            )
+
+    def _generate_proposal(self) -> RuleProposal:
+        """Randomly generate a rule proposal: ±delta on one of the three safe parameters.
+
+        ``vision_size`` is excluded because changing it mid-round would alter the
+        observation tensor shape and invalidate the DQN's fixed input layer.
+        """
+        params = list(self.arbiter.PROPOSABLE)
+        param = str(self.rng.choice(params))
+        cfg = self.config
+
+        if param == "survival_tax":
+            delta = int(self.rng.integers(0, 2)) * 2 - 1   # -1 or +1
+            new_value: Any = int(cfg.survival_tax) + delta
+        elif param == "food_spawn_rate":
+            delta_f = (int(self.rng.integers(0, 2)) * 2 - 1) * 0.01   # ±0.01
+            new_value = round(float(cfg.food_spawn_rate) + delta_f, 4)
+        else:  # attack_damage
+            delta = (int(self.rng.integers(0, 2)) * 2 - 1) * 5        # ±5
+            new_value = int(cfg.attack_damage) + delta
+
+        return RuleProposal(parameter=param, new_value=new_value)

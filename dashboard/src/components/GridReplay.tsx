@@ -8,7 +8,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Card } from './Card';
 import { agentColor } from '../lib/agentColors';
 import { ACTION_GLYPHS, actionLabel } from '../lib/actionLabels';
-import type { AttackEvent, ParsedLog, RawRow, RuleEvent } from '../types';
+import type { AttackEvent, ParsedLog, RawRow, RuleEvent, RuleProposal } from '../types';
 import styles from './GridReplay.module.css';
 
 export interface GridReplayProps {
@@ -29,11 +29,19 @@ function clamp(value: number, lo: number, hi: number): number {
   return Math.min(hi, Math.max(lo, value));
 }
 
-function formatProposal(proposal: Record<string, number> | null): string {
-  if (!proposal) return '—';
-  const entries = Object.entries(proposal);
-  if (entries.length === 0) return '—';
-  return entries.map(([k, v]) => `${k} → ${v}`).join(' · ');
+const PARAM_LABELS: Record<string, string> = {
+  survival_tax:    'SURVIVAL TAX',
+  food_spawn_rate: 'FOOD RATE',
+  attack_damage:   'ATTACK DMG',
+  vision_size:     'VISION SIZE',
+};
+
+function formatProposal(proposal: RuleProposal): string {
+  const label = PARAM_LABELS[proposal.parameter] ?? proposal.parameter.replace(/_/g, ' ').toUpperCase();
+  const val   = proposal.parameter === 'food_spawn_rate'
+    ? `${(proposal.new_value * 100).toFixed(1)}%`
+    : String(proposal.new_value);
+  return `${label}  →  ${val}`;
 }
 
 function fmtReward(r: number): string {
@@ -370,9 +378,9 @@ export function GridReplay({ log }: GridReplayProps) {
                 );
               }
 
-              const isEating       = row.action === ACTION_EAT;
-              const isAttacking    = row.action === ACTION_ATTACK;
-              const showRuleDetail = row.action === ACTION_PROPOSE && proposalForAgent;
+              const isEating    = row.action === ACTION_EAT;
+              const isAttacking = row.action === ACTION_ATTACK;
+              const isProposing = row.action === ACTION_PROPOSE;
               const attackForAgent = attackByAttacker.get(agentId);
               const recvAttacks    = row.receivedAttackFrom ?? [];
               const dmgPerHit      = currentConfig?.attackDamage ?? 15;
@@ -411,16 +419,33 @@ export function GridReplay({ log }: GridReplayProps) {
                     </span>
                   )}
 
-                  {/* Rule proposal */}
-                  {showRuleDetail && (
+                  {/* Rule proposal — always shown when action=PROPOSE */}
+                  {isProposing && (
                     <span className={styles.rulePayload}
-                      data-pending={!proposalForAgent.proposal}>
-                      {proposalForAgent.proposal
-                        ? `RULE: ${formatProposal(proposalForAgent.proposal)}`
-                        : 'RULE PAYLOAD · pending Phase 4 arbiter'}
-                      {proposalForAgent.accepted != null && (
-                        <span className={styles.ruleVerdict} data-ok={proposalForAgent.accepted}>
+                      data-invalid={!proposalForAgent ? 'true' : undefined}>
+                      {proposalForAgent?.proposal ? (
+                        /* valid propose + sidecar data: show parameter → value */
+                        <span className={styles.ruleParamLine}>
+                          {formatProposal(proposalForAgent.proposal)}
+                        </span>
+                      ) : proposalForAgent ? (
+                        /* valid propose but no payload (no sidecar loaded) */
+                        <span className={styles.ruleParamLine}>RULE PROPOSED</span>
+                      ) : (
+                        /* invalid: energy < propose_threshold */
+                        <span className={styles.ruleParamLine}>
+                          PROPOSE · INVALID  ·  E &lt; {log.proposeThreshold}
+                        </span>
+                      )}
+                      {proposalForAgent?.accepted != null && (
+                        <span className={styles.ruleVerdict}
+                          data-ok={String(proposalForAgent.accepted)}>
                           {proposalForAgent.accepted ? 'ACCEPTED' : 'REJECTED'}
+                        </span>
+                      )}
+                      {proposalForAgent?.accepted === false && proposalForAgent.reason && (
+                        <span className={styles.ruleReason}>
+                          {proposalForAgent.reason}
                         </span>
                       )}
                     </span>
