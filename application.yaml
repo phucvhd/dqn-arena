@@ -19,12 +19,12 @@ game:
   # Energy economy (negative = cost, positive = gain)
   survival_tax: -1
   tax_escalation_rate: 0.05   # extra cost added per step (survival_tax grows over time)
-  tax_escalation_cap: -50     # hard floor for the escalated tax
+  tax_escalation_cap: -10     # hard floor for the escalated tax
   move_cost: -1
   attack_cost: -5
   attack_damage: -15          # applied to the victim
   eat_reward: 10              # energy gained from eating food
-  kill_bonus: 50              # loot from a felled enemy
+  kill_bonus: 20              # loot from a felled enemy
   energy_floor: 0             # energy <= floor => DEAD
 
   # Vision / observation
@@ -35,16 +35,16 @@ game:
   max_steps: 1000
 
   # Rule proposal (Phase 4)
-  propose_threshold: 60      # min energy to submit a proposal
-  propose_cost: -50
+  propose_threshold: 150      # min energy to submit a proposal
+  propose_cost: -3
 
   # Reward shaping
   reward_survive: 1.0
-  reward_eat: 1.0
-  reward_kill: 50.0
-  reward_rule_change: 1.0
+  reward_eat: 5.0
+  reward_kill: 10.0
+  reward_rule_change: 3.0
   reward_die: -10.0
-  reward_attack_miss: -1.0
+  reward_attack_miss: -2.0
   reward_invalid: -0.5
 
   # Rendering (main.py / renderer.py)
