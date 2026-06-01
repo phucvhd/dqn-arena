@@ -201,11 +201,20 @@
   text-transform: uppercase;
 }
 
-.rulePayload[data-pending="true"] {
-  color: var(--text-dim);
+.rulePayload[data-pending="true"],
+.rulePayload[data-invalid="true"] {
+  color: var(--text-muted);
   background: var(--panel);
   border-style: dashed;
-  border-color: var(--border-soft);
+  border-color: var(--divider);
+}
+
+.ruleParamLine {
+  font-family: var(--font-mono);
+  font-weight: 700;
+  font-size: 11px;
+  color: var(--text);
+  letter-spacing: 0.05em;
 }
 
 .ruleVerdict {
@@ -217,10 +226,22 @@
   border-radius: 999px;
   color: var(--panel-deep);
   background: var(--text-muted);
+  white-space: nowrap;
 }
 
 .ruleVerdict[data-ok="true"]  { background: var(--food); }
 .ruleVerdict[data-ok="false"] { background: var(--border); }
+
+/* Rejection reason — shown below the REJECTED pill */
+.ruleReason {
+  width: 100%;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  color: var(--text-muted);
+  letter-spacing: 0.06em;
+  margin-top: 2px;
+  font-style: italic;
+}
 
 /* ── Attack payload ── */
 

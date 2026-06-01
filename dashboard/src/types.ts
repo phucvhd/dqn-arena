@@ -71,11 +71,15 @@ export interface AliveSample {
   alive: number;
 }
 
+export interface RuleProposal {
+  parameter: string;   // e.g. "survival_tax"
+  new_value: number;   // the proposed value
+}
+
 export interface RuleEvent {
   step: number;
   agent_id: number;
-  /** Populated once the Phase 4 Arbiter is wired. */
-  proposal: Record<string, number> | null;
+  proposal: RuleProposal | null;
   accepted: boolean | null;
   reason: string | null;
 }
