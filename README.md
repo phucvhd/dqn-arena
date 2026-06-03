@@ -1,6 +1,6 @@
-# Gu-Arena
+# DQN-Arena
 
-A Multi-Agent Reinforcement Learning sandbox where agents compete over scarce resources in a grid world until a single survivor remains. The design philosophy is **"Cổ Độc"** — no permanent equilibrium, no immortality, no permanent peace, resources always scarce. Every mechanic serves one goal: eliminate all but one agent.
+A Multi-Agent Reinforcement Learning sandbox where agents compete over scarce resources in a grid world until a single survivor remains. The design philosophy is no permanent equilibrium, no immortality, no permanent peace, resources always scarce. Every mechanic serves one goal: eliminate all but one agent.
 
 ---
 
