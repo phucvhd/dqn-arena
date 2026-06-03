@@ -24,6 +24,7 @@ Phase 2 conflict resolution:
 """
 from __future__ import annotations
 
+import dataclasses
 from typing import Any
 
 import numpy as np
@@ -89,13 +90,28 @@ class Arena:
         self._frame_history: dict[int, list[np.ndarray]] = {}
         self.step_count: int = 0
         self.arbiter: Arbiter = Arbiter()
+        # Snapshot of the original Arbiter-controlled fields so reset() can
+        # restore them between rounds.  Other fields (grid size, n_agents, …)
+        # are fixed for the lifetime of the Arena and need no restoration.
+        self._base_survival_tax:    int   = config.survival_tax
+        self._base_food_spawn_rate: float = config.food_spawn_rate
+        self._base_attack_damage:   int   = config.attack_damage
 
         self.reset()
 
     # ---------------------------------------------------------------- lifecycle
     def reset(self) -> dict[int, np.ndarray]:
-        """Reinitialise grid, walls, food, agents. Return per-agent observations."""
+        """Reinitialise grid, walls, food, agents. Return per-agent observations.
+
+        Arbiter-controlled config fields (survival_tax, food_spawn_rate,
+        attack_damage) are restored to their original values so rule changes
+        from one round do not leak into the next.
+        """
         cfg = self.config
+        cfg.survival_tax    = self._base_survival_tax
+        cfg.food_spawn_rate = self._base_food_spawn_rate
+        cfg.attack_damage   = self._base_attack_damage
+
         h, w = cfg.grid_height, cfg.grid_width
 
         self.food = np.zeros((h, w), dtype=np.int8)

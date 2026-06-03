@@ -268,6 +268,44 @@ class TestArenaResolveProposals:
 
 # ================================================================ Reward shaping
 
+class TestConfigResetsAcrossRounds:
+
+    def test_arbiter_changes_do_not_persist_to_next_round(self):
+        """Rule changes from round N must not carry over into round N+1."""
+        cfg = GameConfig(
+            grid_height=6, grid_width=6, n_agents=2,
+            food_spawn_rate=0.0, seed=5, start_energy=300,
+        )
+        arena = Arena(cfg)
+        original_tax        = cfg.survival_tax
+        original_food_rate  = cfg.food_spawn_rate
+        original_atk_damage = cfg.attack_damage
+
+        # Force an accepted proposal in round 1.
+        for _ in range(30):
+            actions = {0: ACTION_PROPOSE, 1: ACTION_EAT}
+            _, _, _, info = arena.step(actions)
+            if any(re["accepted"] for re in info["rule_events"]):
+                break
+
+        # At least one field should have changed.
+        changed = (
+            cfg.survival_tax    != original_tax        or
+            cfg.food_spawn_rate != original_food_rate  or
+            cfg.attack_damage   != original_atk_damage
+        )
+        if not changed:
+            pytest.skip("No accepted proposal in 30 steps")
+
+        # Reset (simulates trainer starting round N+1).
+        arena.reset()
+
+        # All Arbiter-controlled fields must be back to their original values.
+        assert cfg.survival_tax    == original_tax,        "survival_tax not restored"
+        assert cfg.food_spawn_rate == original_food_rate,  "food_spawn_rate not restored"
+        assert cfg.attack_damage   == original_atk_damage, "attack_damage not restored"
+
+
 class TestRuleChangeReward:
 
     def test_accepted_proposal_yields_reward(self):
