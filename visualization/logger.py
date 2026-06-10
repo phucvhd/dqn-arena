@@ -1,4 +1,4 @@
-"""Round-log writer for Gu-Arena.
+"""Round-log writer for DQN-Arena.
 
 One CSV file per round with 19 columns (one row per agent per step):
 

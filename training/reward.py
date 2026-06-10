@@ -1,4 +1,4 @@
-"""Reward shaping for Gu-Arena.
+"""Reward shaping for DQN-Arena.
 
 Single source of truth for the master-prompt shaping matrix
 (``GU_ARENA_MASTER_PROMPT.md`` §4.3). Arena emits :class:`StepEvents` and

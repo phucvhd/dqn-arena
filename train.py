@@ -161,7 +161,7 @@ def _resume_agents(
 # ---------------------------------------------------------------------------
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Gu-Arena DQN training")
+    parser = argparse.ArgumentParser(description="DQN-Arena DQN training")
     parser.add_argument(
         "--config",
         type=Path,

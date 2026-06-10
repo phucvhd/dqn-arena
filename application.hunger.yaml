@@ -1,0 +1,33 @@
+# Hunger Games scenario — eight agents enter, one leaves.
+# The survival tax starts at -3 and escalates at 10× the baseline rate;
+# by step 120 the effective tax hits its -20 cap. An agent that does not
+# kill will be dead before step 200. The grid is large enough that early
+# movement matters but small enough that avoidance is short-lived.
+#
+# Usage:
+#   uv run python train.py --config application.hunger.yaml
+
+game:
+  grid_height: 12
+  grid_width: 12
+  n_agents: 8
+  start_energy: 60
+  food_spawn_rate: 0.02
+  max_food_per_step: 2
+  survival_tax: -3
+  tax_escalation_rate: 0.10
+  tax_escalation_cap: -20
+  eat_reward: 5
+  kill_bonus: 30
+  attack_damage: -20
+  max_steps: 600
+  seed: 400
+
+training:
+  checkpoint_dir: checkpoints/hunger
+  metrics_path: logs/metrics_hunger.csv
+  step_log_dir: logs/hunger
+  step_log_mode: quick
+
+run:
+  rounds: 500

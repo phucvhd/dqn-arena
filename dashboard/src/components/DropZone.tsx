@@ -122,7 +122,7 @@ export function DropZone({ onLoad }: DropZoneProps) {
   return (
     <div className={styles.page}>
       <div className={styles.brand}>
-        <div className={styles.brandText}>GU·ARENA</div>
+        <div className={styles.brandText}>DQN·ARENA</div>
         <div className={styles.brandSub}>LOG VIEWER · v0.3</div>
       </div>
 

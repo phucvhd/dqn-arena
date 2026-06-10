@@ -1,7 +1,7 @@
 # Gu·Arena — Log Viewer
 
 A React + TypeScript dashboard for inspecting the CSV round logs that
-`visualization/logger.py` writes during a Gu-Arena run.
+`visualization/logger.py` writes during a DQN-Arena run.
 
 The aesthetic mirrors the pygame renderer so the dashboard reads as one
 continuous product — deep dark canvas, hot-pink accent, mono telemetry.

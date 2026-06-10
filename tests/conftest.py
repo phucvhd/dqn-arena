@@ -1,4 +1,4 @@
-"""Shared pytest fixtures for Gu-Arena tests."""
+"""Shared pytest fixtures for DQN-Arena tests."""
 from __future__ import annotations
 
 import pytest

@@ -31,7 +31,7 @@ CKPT_DIR="checkpoints/${RUN_TAG}"
 METRICS_PATH="logs/training_metrics_${RUN_TAG}.csv"
 STEP_LOG_DIR="logs/${RUN_TAG}"
 
-TMP_CFG="$(mktemp /tmp/gu_arena_train_XXXXXX.yaml)"
+TMP_CFG="$(mktemp /tmp/dqn_arena_train_XXXXXX.yaml)"
 trap 'rm -f "${TMP_CFG}"' EXIT
 
 cat > "${TMP_CFG}" <<YAML
@@ -60,7 +60,7 @@ run:
 $([ -n "${RESUME}" ] && echo "  resume: ${RESUME}" || echo "  resume: null")
 YAML
 
-echo ">>> Training Gu-Arena DQN"
+echo ">>> Training DQN-Arena DQN"
 echo "    rounds=${ROUNDS} agents=${AGENTS} grid=${GRID}x${GRID} seed=${SEED}"
 echo "    checkpoints -> ${CKPT_DIR}"
 echo "    metrics     -> ${METRICS_PATH}"

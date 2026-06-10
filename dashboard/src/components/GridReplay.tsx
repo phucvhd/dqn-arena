@@ -177,7 +177,7 @@ export function GridReplay({ log }: GridReplayProps) {
   return (
     <Card
       label="ROUND REPLAY"
-      index="08"
+      index="09"
       right={
         <span className={styles.headerRight}>
           {ruleEventsAtStep.length > 0 && (

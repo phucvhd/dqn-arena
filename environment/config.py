@@ -1,4 +1,4 @@
-"""Game configuration for Gu-Arena.
+"""Game configuration for DQN-Arena.
 
 Every tunable parameter that affects gameplay lives in :class:`GameConfig`.
 No magic numbers may appear anywhere else in the codebase — the Arbiter
@@ -12,7 +12,7 @@ from dataclasses import dataclass
 
 @dataclass
 class GameConfig:
-    """All tunable parameters for the Gu-Arena environment.
+    """All tunable parameters for the DQN-Arena environment.
 
     Attributes are grouped by concern. Negative integers denote costs (subtracted
     from energy); positive integers denote gains. Reward fields use floats so the

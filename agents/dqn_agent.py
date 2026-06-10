@@ -15,7 +15,7 @@ with two stabilising tricks that traditional ML does not need but RL does:
    ``y``. Without it the regression target moves every gradient step, which
    diverges like training a model on labels it just produced.
 
-Each Gu-Arena agent owns an independent DQN — no parameter sharing, no
+Each DQN-Arena agent owns an independent DQN — no parameter sharing, no
 centralised critic. That mirrors the adversarial setting: an agent only sees
 its own observation and gets no privileged access to others' policies.
 """

@@ -8,7 +8,7 @@ RUN_TAG="${RUN_TAG:-smoke}"
 CKPT_DIR="checkpoints/${RUN_TAG}"
 METRICS_PATH="logs/training_metrics_${RUN_TAG}.csv"
 STEP_LOG_DIR="logs/${RUN_TAG}"
-TMP_CFG="$(mktemp /tmp/gu_arena_smoke_XXXXXX.yaml)"
+TMP_CFG="$(mktemp /tmp/dqn_arena_smoke_XXXXXX.yaml)"
 trap 'rm -f "${TMP_CFG}"' EXIT
 
 cat > "${TMP_CFG}" <<YAML

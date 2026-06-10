@@ -1,0 +1,30 @@
+# Resource War scenario — food is critically scarce, agents must fight.
+# Six agents compete on a small grid with near-zero food spawn; eating
+# alone can never cover the survival tax so killing is the only viable
+# long-term strategy. Expect early, decisive rounds.
+#
+# Usage:
+#   uv run python train.py --config application.resource_war.yaml
+
+game:
+  grid_height: 8
+  grid_width: 8
+  n_agents: 6
+  start_energy: 80
+  food_spawn_rate: 0.01
+  max_food_per_step: 1
+  survival_tax: -2
+  tax_escalation_rate: 0.06
+  tax_escalation_cap: -12
+  attack_damage: -20
+  kill_bonus: 25
+  seed: 200
+
+training:
+  checkpoint_dir: checkpoints/resource_war
+  metrics_path: logs/metrics_resource_war.csv
+  step_log_dir: logs/resource_war
+  step_log_mode: quick
+
+run:
+  rounds: 500

@@ -1,5 +1,5 @@
 /*
- * Design tokens for the Gu-Arena log viewer.
+ * Design tokens for the DQN-Arena log viewer.
  *
  * Palette mirrors the pygame renderer (visualization/renderer.py) so the
  * dashboard reads as one continuous product. Spacing + radii expressed

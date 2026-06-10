@@ -108,7 +108,7 @@ def plot_training_curves(
     ax_wins.legend(loc="best")
     ax_wins.grid(True, alpha=0.3)
 
-    fig.suptitle(f"Gu-Arena training summary — {metrics_path.name}", fontsize=13)
+    fig.suptitle(f"DQN-Arena training summary — {metrics_path.name}", fontsize=13)
 
     if out_path is not None:
         out_path = Path(out_path)

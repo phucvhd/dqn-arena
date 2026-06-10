@@ -1,4 +1,4 @@
-"""Arena — the Gu-Arena grid world.
+"""Arena — the DQN-Arena grid world.
 
 Coordinate convention: ``(row, col) == (y, x)``. Grids are numpy ``int8`` to
 keep memory cheap for the eventual 50k-step replay buffer that Phase 3 stands
@@ -231,7 +231,7 @@ class Arena:
         while len(padded) < cfg.frame_stack:
             # Replay the oldest frame to fill the stack at round start.
             padded.insert(0, padded[0])
-        spatial = np.stack(padded, axis=0)  # (frame_stack, 3, V, V)
+        spatial = np.stack(padded, axis=0)  # (frame_stack, 2, V, V)
 
         global_vec = np.array([
             self.energies[agent_id] / max(1, cfg.start_energy),
