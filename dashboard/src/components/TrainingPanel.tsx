@@ -74,7 +74,7 @@ export function TrainingPanel({ config }: TrainingPanelProps) {
   ];
 
   return (
-    <Card label="DQN TRAINING CONFIG" index="09">
+    <Card label="DQN TRAINING CONFIG" index="10">
       <div className={styles.groups}>
         {groups.map((group) => (
           <div key={group.heading} className={styles.group}>

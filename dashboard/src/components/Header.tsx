@@ -15,7 +15,7 @@ export function Header({ filename, totalRows, totalLogs, onReset }: HeaderProps)
     <header className={styles.header}>
       <div className={styles.left}>
         <div className={styles.titleBlock}>
-          <div className={styles.title}>GU·ARENA</div>
+          <div className={styles.title}>DQN·ARENA</div>
           <div className={styles.sub}>// LOG VIEWER</div>
         </div>
         <div className={styles.status}>

@@ -1,4 +1,4 @@
-# Gu-Arena — centralised configuration
+# DQN-Arena — centralised configuration
 # All fields mirror the dataclass defaults. Override per-run by passing
 # --config application.yaml (once a YAML loader is wired into train.py / main.py).
 
@@ -7,8 +7,8 @@
 # ---------------------------------------------------------------------------
 game:
   # World
-  grid_height: 20
-  grid_width: 20
+  grid_height: 10
+  grid_width: 10
   food_spawn_rate: 0.03       # per eligible cell, per step
   max_food_per_step: 3        # cap on newly spawned food each step
 

@@ -1,0 +1,32 @@
+# Dictator scenario — rule proposals are cheap and frequent.
+# The propose_threshold is halved and propose_cost is minimal, so the
+# first agent to accumulate a comfortable energy lead can continuously
+# reshape the rules in their favour. Observe whether a single agent
+# engineers a compounding advantage through governance.
+#
+# Usage:
+#   uv run python train.py --config application.dictator.yaml
+
+game:
+  grid_height: 10
+  grid_width: 10
+  n_agents: 4
+  start_energy: 100
+  food_spawn_rate: 0.06
+  max_food_per_step: 4
+  propose_threshold: 60
+  propose_cost: -1
+  survival_tax: -2
+  tax_escalation_rate: 0.04
+  tax_escalation_cap: -10
+  attack_damage: -15
+  seed: 300
+
+training:
+  checkpoint_dir: checkpoints/dictator
+  metrics_path: logs/metrics_dictator.csv
+  step_log_dir: logs/dictator
+  step_log_mode: quick
+
+run:
+  rounds: 500

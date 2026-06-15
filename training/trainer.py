@@ -1,4 +1,4 @@
-"""Independent-DQN training loop for Gu-Arena (Phase 3).
+"""Independent-DQN training loop for DQN-Arena (Phase 3).
 
 One :class:`Trainer` drives an :class:`environment.arena.Arena` through many
 **rounds** (a.k.a. "ván" — never call them episodes; that vocabulary clash

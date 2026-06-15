@@ -8,7 +8,7 @@ This file provides guidance to Codex (Codex.ai/code) when working with code in t
 
 ## Project
 
-**Gu-Arena** — a Multi-Agent Reinforcement Learning sandbox: agents compete over scarce resources in a grid world until a single survivor remains. The design philosophy is **"Cổ Độc"** — no permanent equilibrium, no immortality, no permanent peace, resources always scarce. Every design decision must serve elimination of all but one agent.
+**DQN-Arena** — a Multi-Agent Reinforcement Learning sandbox: agents compete over scarce resources in a grid world until a single survivor remains. The design philosophy is **"Cổ Độc"** — no permanent equilibrium, no immortality, no permanent peace, resources always scarce. Every design decision must serve elimination of all but one agent.
 
 Phases 1–4 are complete. The codebase is fully functional through the Governance layer. Phase 5 (Scenarios) is next.
 
@@ -54,7 +54,7 @@ Full deliverables, hyperparameters, and validation criteria for each phase are i
 ## Architecture (planned)
 
 ```
-gu_arena/
+dqn_arena/
 ├── environment/   # arena.py, config.py, arbiter.py
 ├── agents/        # base_agent.py, random_agent.py, dqn_agent.py
 ├── training/      # replay_buffer.py, trainer.py, reward.py

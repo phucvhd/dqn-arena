@@ -23,6 +23,9 @@ def combat_run(tmp_path_factory):
     cfg = GameConfig(
         grid_height=8, grid_width=8, n_agents=4,
         seed=7, max_steps=500,
+        # Disable escalating tax so agents don't starve before combat
+        # can produce kills — this fixture tests Phase 2 combat only.
+        tax_escalation_rate=0.0,
     )
     arena = Arena(cfg)
     agents = [RandomAgent(i, seed=cfg.seed + i) for i in range(cfg.n_agents)]

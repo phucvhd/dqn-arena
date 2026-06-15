@@ -51,7 +51,7 @@ _BORDER_W = 2
 class Renderer:
     """Draws the Arena. Construct once, call :meth:`draw` every tick."""
 
-    def __init__(self, config: GameConfig, caption: str = "GU·ARENA") -> None:
+    def __init__(self, config: GameConfig, caption: str = "DQN·ARENA") -> None:
         self.config = config
         self.cell = config.cell_size
         margin = config.margin
@@ -196,7 +196,7 @@ class Renderer:
     def _draw_header(self, arena: Arena, status: str) -> None:
         h = self._header_rect
         # Title block, left. Vertically centred since the subtitle line was removed.
-        title = self._f_title.render("GU·ARENA", True, _TEXT)
+        title = self._f_title.render("DQN·ARENA", True, _TEXT)
         title_rect = title.get_rect(midleft=(h.left, h.centery))
         self.window.blit(title, title_rect)
 

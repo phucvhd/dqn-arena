@@ -1,0 +1,30 @@
+# Equal Start scenario — symmetric, balanced opening.
+# Every agent starts at the same energy on a fair grid.
+# This is the closest scenario to the plain baseline; use it as the
+# control group when comparing scenario results.
+#
+# Usage:
+#   uv run python train.py --config application.equal_start.yaml
+
+game:
+  grid_height: 10
+  grid_width: 10
+  n_agents: 4
+  start_energy: 100
+  food_spawn_rate: 0.05
+  max_food_per_step: 4
+  survival_tax: -1
+  tax_escalation_rate: 0.02
+  tax_escalation_cap: -5
+  attack_damage: -15
+  kill_bonus: 20
+  seed: 100
+
+training:
+  checkpoint_dir: checkpoints/equal_start
+  metrics_path: logs/metrics_equal_start.csv
+  step_log_dir: logs/equal_start
+  step_log_mode: quick
+
+run:
+  rounds: 500

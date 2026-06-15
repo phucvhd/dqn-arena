@@ -1,4 +1,4 @@
-"""Entry point: run Gu-Arena rounds with RandomAgents + pygame.
+"""Entry point: run DQN-Arena rounds with RandomAgents + pygame.
 
 Usage::
 
